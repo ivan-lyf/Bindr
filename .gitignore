@@ -1,0 +1,46 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+*.xccheckout
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved.bak
+
+# Python (Phase 0 prototype, bundled sidecar)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Bundled runtimes and models (downloaded, not committed)
+vendor/python/
+models/
+*.mlmodelc/
+
+# Local test material and outputs
+samples/private/
+out/
+
+# Secrets
+.env
+.env.*
+*.p12
+*.mobileprovision
+
+# Editors
+.vscode/
+.idea/
+*.swp
