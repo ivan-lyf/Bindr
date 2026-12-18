@@ -67,6 +67,13 @@ struct ReviewItem: Identifiable, Hashable {
     var id: String
     var title: String
     var isMistake: Bool
+
+    init(id: String, title: String, isMistake: Bool) {
+        self.id = id
+        // Slide titles are often all lowercase ("temporal reuse"); show them like titles.
+        self.title = title.prefix(1).uppercased() + title.dropFirst()
+        self.isMistake = isMistake
+    }
 }
 
 struct SectionCard: Identifiable {

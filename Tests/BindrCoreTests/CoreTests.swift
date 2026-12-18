@@ -376,3 +376,43 @@ func makeLibrary() throws -> Library {
         #expect(status.1.isEmpty, "\(status.1)")
     }
 }
+
+@Test func titlesFromFileNames() {
+    #expect(Slug.title(fromFileName: "caches_1") == "Caches 1")
+    #expect(Slug.title(fromFileName: "fnh_200_2026s_lesson_01_and_orientation") == "FNH 200 2026s Lesson 1 and Orientation")
+    #expect(Slug.title(fromFileName: "virtual_memory_1") == "Virtual Memory 1")
+    #expect(Slug.title(fromFileName: "Lecture 7 - Merge Sort") == "Lecture 7 - Merge Sort")
+    #expect(Slug.title(fromFileName: "the-cell") == "The Cell")
+}
+
+@Test func symbolFontArrows() {
+    #expect(PDFConverter.fixSymbolArrows("TLB hit à profit, VPNàPPN") == "TLB hit → profit, VPN→PPN")
+    #expect(PDFConverter.fixSymbolArrows("Il est allé à Paris") == "Il est allé à Paris")
+    #expect(PDFConverter.fixSymbolArrows("address translation, naïve\nüstop programs") == "address translation, naïve\n✓ stop programs")
+}
+
+@Test func topicsFromSlidesAreFewAndClean() {
+    func slide(_ heading: String, _ body: String = "- this slide explains the idea in a few plain words for students") -> String {
+        "## \(heading)\n\n\(body)\n"
+    }
+    let md = "---\ntype: slides\n---\n" + [
+        slide("Nina"), slide("temporal reuse"), slide("direct-mapped cache"), slide("direct-mapped cache problems"),
+        slide("32KB each"), slide("N = 64; T = 16;"), slide("let’s check: is y reused for every r?"),
+        slide("summary: set-associative caches"), slide("set-associative cache"), slide("c c"), slide("text"),
+        slide("with VM we can"), slide("11:00 to 11:50 am"), slide("Example: matrix multiplication"),
+        slide("prefetching"), slide("replacement policies"), slide("multicore reuse"), slide("TLB considerations"),
+    ].joined()
+    let titles = Topics.extract(markdown: md, file: "c/s/f.md").map(\.title)
+    #expect(titles.count <= Topics.maxPerSlideDeck)
+    #expect(titles.contains("direct-mapped cache"))
+    #expect(titles.contains("set-associative cache"))
+    for junk in ["Nina", "32KB each", "c c", "text", "with VM we can", "11:00 to 11:50 am", "direct-mapped cache problems"] {
+        #expect(!titles.contains(junk), "kept \(junk)")
+    }
+    #expect(!titles.contains { $0.contains("=") || $0.hasSuffix("?") })
+}
+
+@Test func documentHeadingsLoseTheirNumbers() {
+    let md = "---\ntype: document\n---\n### 3.1  Strategic context\n\nNintendo competes on differentiation rather than cost leadership today.\n"
+    #expect(Topics.extract(markdown: md, file: nil).map(\.title) == ["Strategic context"])
+}

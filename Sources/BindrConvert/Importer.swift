@@ -55,7 +55,7 @@ public struct Importer: Sendable {
 
         // 4. Write the note with front matter.
         var front = FrontMatter()
-        front["title"] = source.deletingPathExtension().lastPathComponent
+        front["title"] = Slug.title(fromFileName: source.deletingPathExtension().lastPathComponent)
         front["source"] = "_sources/\(section)/\(original.lastPathComponent)"
         front["type"] = output.type
         if let pages = output.pages { front.setRaw("pages", String(pages)) }

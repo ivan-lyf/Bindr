@@ -67,7 +67,7 @@ enum PDFConverter {
             parts.append(block.joined(separator: "\n\n"))
             progress(Double(number) / Double(count))
         }
-        return ConversionOutput(body: parts.joined(separator: "\n\n") + "\n",
+        return ConversionOutput(body: fixSymbolArrows(parts.joined(separator: "\n\n")) + "\n",
                                 type: isSlides ? "slides" : "document",
                                 pages: count, ocrPages: ocrPages)
     }
@@ -78,6 +78,20 @@ enum PDFConverter {
     }
 
     /// Bookmarks (the PDF's table of contents) give real section headings, grouped by page.
+    /// Slides often draw arrows and check marks with the Wingdings font. PDFKit reports the letters
+    /// that share those codes, so "VPNàPPN" and "üstop programs…" reach the AI. Turn them back into
+    /// → and ✓, unless the text looks French (for à) or German (for ü).
+    static func fixSymbolArrows(_ text: String) -> String {
+        var text = text
+        if text.contains("à"), !text.contains(where: { "éèêçÉÈÇ".contains($0) }) {
+            text = text.replacingOccurrences(of: "à", with: "→")
+        }
+        if text.contains("ü"), !text.contains(where: { "äöß".contains($0) }) {
+            text = text.replacingOccurrences(of: #"(?m)^(\s*)ü(?=\S)"#, with: "$1✓ ", options: .regularExpression)
+        }
+        return text
+    }
+
     static func outlineHeadings(_ doc: PDFDocument) -> [Int: [(level: Int, title: String)]] {
         var result: [Int: [(level: Int, title: String)]] = [:]
         func walk(_ node: PDFOutline, level: Int) {
