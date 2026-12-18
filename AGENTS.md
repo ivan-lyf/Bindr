@@ -20,8 +20,8 @@ Read `PLAN.md` before starting work. It is the source of truth for features, des
 
 - Swift 6, SwiftUI, AppKit (`NSStatusItem` + `NSPopover`), macOS 14+.
 - Shared Swift package `BindrCore`, used by the app and the `bindr-mcp` helper.
-- Conversion: MarkItDown (bundled Python sidecar), PDFKit, Vision OCR, WhisperKit.
-- Phase 0 prototype scripts may be Python.
+- Conversion: native only (PDFKit, AppKit text importers, PPTX XML, Vision OCR; WhisperKit later). No third-party dependencies.
+- Targets: `BindrCore` (no UI), `BindrConvert` (app only), `bindr-mcp`, `Bindr`. Build with `swift build`, test with `swift test`, bundle with `scripts/build-app.sh`.
 
 ## Git
 

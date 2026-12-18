@@ -138,14 +138,14 @@ Add "Lecture 7.pdf" to…
 | No Dock icon | `LSUIElement = YES` in Info.plist | Menu-bar-only app |
 | Minimum OS | macOS 14, with macOS 26 enhancements | Covers most current students |
 | Shared core | Swift package **`BindrCore`**: folder layout, models, event log, search | Used by both the app and the MCP helper |
-| Search index | **SQLite FTS5** (via GRDB), in WAL mode | Fast full-text search, safe concurrent reads; rebuildable from the files |
+| Search index | **SQLite FTS5** via the system `SQLite3` library, in WAL mode | Fast full-text search, safe concurrent reads; rebuildable from the files; no dependency |
 | File watching | **FSEvents** | Notices files added in Finder or edited by an agent |
-| PDF/Office → MD | **MarkItDown** in a bundled Python (python-build-standalone) run as a sidecar process | No Python install for the user |
+| PDF/Office → MD | **Native converters** in `BindrConvert`: PDFKit (text layer, bookmarks → headings), AppKit text importers (DOCX, DOC, RTF, ODT, HTML), PPTX slide XML read via the system `unzip` | No Python, no sidecar, tiny app. MarkItDown stays a fallback only if real course files show native quality isn't enough (§9) |
 | PDF rendering | **PDFKit** | Page images and detecting empty (scanned) pages |
 | OCR | **Vision** (`VNRecognizeTextRequest`) | Free, offline, accurate |
 | Audio/video | **AVFoundation** (extract audio and frames) + **WhisperKit** (local transcription with Core ML) | No ffmpeg, no API key |
 | Slide-change detection | Vision `VNGenerateImageFeaturePrintRequest` distance between sampled frames | Built in |
-| MCP server | Swift command-line helper **`bindr-mcp`** inside the app bundle, using the official **MCP Swift SDK**, over stdio | Shares `BindrCore` with the app |
+| MCP server | Swift command-line helper **`bindr-mcp`** inside the app bundle: a small hand-written JSON-RPC loop over stdio (tools, prompts, resources) | Shares `BindrCore` with the app; no SDK dependency for a few hundred lines of protocol |
 | Git | **libgit2** embedded, with the Git data stored outside Documents | Avoids the macOS developer-tools prompt and iCloud corruption |
 | GitHub | OAuth **device flow**, token in **Keychain**, REST API to create the repo | No password typing |
 | Notifications | UserNotifications | "Ready to study" |
@@ -153,7 +153,7 @@ Add "Lecture 7.pdf" to…
 | Updates | **Sparkle** | Standard for apps distributed outside the App Store |
 | Distribution | Notarized DMG, Developer ID signing | The App Store sandbox would block the Python sidecar and the AI-app config integration |
 
-App size: about 80–120 MB with Python and MarkItDown. The Whisper model (about 150–600 MB) downloads only when the student first adds a video.
+**No third-party dependencies:** everything above is an Apple framework or a system library. App size: about 4 MB (measured, release build). The Whisper model (about 150–600 MB) downloads only when the student first adds a video.
 
 ---
 
@@ -423,10 +423,12 @@ If iCloud Documents sync is on, the library is already backed up and appears on 
 ```
 Drop ─► Job queue (.bindr/jobs.json, survives quitting)
           │
-          ├─ PDF ─► MarkItDown ─► check pages with PDFKit
+          ├─ PDF ─► PDFKit text + bookmarks ─► check pages
           │            └─ empty or low-text page ─► render ─► Vision OCR ─► merge
           │            └─ page with images ─► save JPEG + link
-          ├─ DOCX/PPTX/XLSX ─► MarkItDown (PPTX: also render slides, keep speaker notes)
+          ├─ DOCX/DOC/RTF/ODT ─► AppKit importer (font size → headings, lists, tables)
+          ├─ PPTX ─► slide XML (titles, bullet levels, tables, speaker notes, slide pictures)
+          ├─ XLSX ─► not yet (planned: sheet XML → Markdown tables)
           ├─ Image ─► Vision OCR ─► .md with image + "text found"
           └─ Audio/Video ─► AVFoundation audio ─► WhisperKit (timestamped)
                          └─ frames every 2 s ─► feature-print distance ─► slide snapshots ─► OCR
@@ -438,7 +440,7 @@ Drop ─► Job queue (.bindr/jobs.json, survives quitting)
 - **No AI keys anywhere.** Diagrams and handwriting are kept as images next to the text. The student's AI reads them with its own vision ability at study time.
 - Conversion runs at background priority, so the Mac doesn't slow down.
 - The `converter` field in the front matter allows a "Re-convert with a newer version" option later.
-- If MarkItDown's table output proves poor on real course PDFs, add Docling (MIT license) only for pages flagged as bad.
+- Native PDF text has no table structure. If tables or multi-column layouts prove poor on real course PDFs, consider MarkItDown or Docling as an optional sidecar for flagged files only, keeping the default app small.
 
 ---
 
@@ -452,15 +454,27 @@ Drop ─► Job queue (.bindr/jobs.json, survives quitting)
 | **3, coding mode + video** | `.claude/` skills, `.mcp.json`, "Open in…", WhisperKit + slide detection | 4 weeks |
 | **4, cloud + extras** | GitHub backup, Anki and PDF export, App Intents, OpenAI desktop plugin listing, remote MCP for ChatGPT on web/phone | 4–6 weeks |
 
+### Status (2026-12-16)
+
+Phase 0 was folded into Phase 1: the prototype was built directly in Swift with native converters.
+
+**Done (first slice of Phases 1–2):**
+- Swift package: `BindrCore` (layout, courses/sections, preferences → `AGENTS.md`, event log, Leitner progress, mistakes, FTS5 search, connections), `BindrConvert` (PDF, DOCX/DOC/RTF/ODT/HTML, PPTX, images with Vision OCR, text), `bindr-mcp` (all §6 tools, prompts, resources, heartbeat), and the `Bindr` menu bar app.
+- App: status item with drop target, progress ring, done/attention states, right-click menu, ⌥⌘B hotkey; popover with home, course, add-to, settings ("How I learn", connections, launch at login), connect and onboarding screens; Study buttons copy a prompt and open the AI app; background job queue persisted in `jobs.json`; notifications.
+- Connect: Claude via `claude_desktop_config.json` (with backup), ChatGPT/Codex via `~/.codex/config.toml`, Claude Code via the library's `.mcp.json`.
+- `scripts/build-app.sh` assembles an ad-hoc-signed `build/Bindr.app`; `swift test` covers core logic and conversion.
+
+**Not yet:** Git version history (libgit2), `.mcpb` extension, FSEvents watching (Finder drops, live log updates; the popover reloads when opened), Quick Look, XLSX, Finder Quick Action / Share menu, App Intents, moving the library location, `.claude/skills`, "Open in…", audio/video, GitHub backup, exports, Sparkle, notarized DMG.
+
 ---
 
 ## 11. Open questions to check early
 
-1. **Bundling Python:** signing and notarizing the embedded Python with MarkItDown. Prototype this in week 1, since it's the riskiest part of the build.
+1. **Bundling Python:** no longer needed by default (native converters). Only revisit if item 7 shows a gap.
 2. **`.mcpb` with a native binary:** confirm the desktop-extension format supports a binary server bundled with the app, or use the config-file fallback.
 3. **ChatGPT local MCP:** confirm a server added through `~/.codex/config.toml` is available in regular ChatGPT chats, not only Codex. Apply for the desktop-only plugin program.
 4. **Opening a folder in Claude's Code tab:** check whether a link exists. If not, keep the guided steps.
 5. **Codex skills location:** check where Codex currently loads project skills from.
 6. **iCloud:** test the `.git` file pointing outside Documents, and reading evicted files, on a Mac with "Optimize Mac Storage" turned on.
-7. **MarkItDown quality** on real course PDFs, especially tables and multi-column layouts.
+7. **Native conversion quality** on real course PDFs, especially tables, multi-column layouts and slide decks exported to PDF.
 8. **Name:** check the "Bindr" trademark, domain, App Store name and social handles before committing.
