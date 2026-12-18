@@ -31,6 +31,33 @@ struct CourseCard: Identifiable {
     var fileCount: Int { sections.reduce(0) { $0 + $1.materials.count } }
 }
 
+enum SectionChoice: Hashable {
+    case existing(CourseSection)
+    case new(String)
+
+    var name: String {
+        switch self {
+        case .existing(let s): s.name
+        case .new(let name): name
+        }
+    }
+}
+
+extension CourseCard {
+    /// "22% mastered · 2 to review · exam in 12 days"
+    var summaryLine: String {
+        var parts: [String] = []
+        if fileCount == 0 { parts.append("No files yet") }
+        else if topicCount > 0 { parts.append("\(Int((fraction * 100).rounded()))% mastered") }
+        else { parts.append("\(fileCount) file\(fileCount == 1 ? "" : "s")") }
+        if !review.isEmpty { parts.append("\(review.count) to review") }
+        if let days = course.daysToExam(), days >= 0 {
+            parts.append(days == 0 ? "exam today" : "exam in \(days) day\(days == 1 ? "" : "s")")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
 struct LineChange: Hashable {
     var added: Int
     var removed: Int
@@ -393,10 +420,38 @@ final class AppModel: ObservableObject {
         (UserDefaults.standard.dictionary(forKey: "lastSection") as? [String: String])?[course]
     }
 
+    /// Where new files go when the student doesn't choose: the section they added to earlier this
+    /// week, else a new "Week N". Courses organized some other way keep using their latest section.
+    func autoSection(for course: String) -> SectionChoice {
+        let sections = card(course)?.sections.map(\.section) ?? []
+        let dates = UserDefaults.standard.dictionary(forKey: "lastSectionDate") as? [String: Date] ?? [:]
+        if let last = lastSection(for: course), let section = sections.first(where: { $0.slug == last }),
+           let when = dates[course], Calendar.current.isDate(when, equalTo: Date(), toGranularity: .weekOfYear) {
+            return .existing(section)
+        }
+        let usesWeeks = sections.isEmpty || sections.contains { $0.name.lowercased().hasPrefix("week") }
+        if !usesWeeks, let latest = sections.first(where: { $0.slug == lastSection(for: course) }) ?? sections.last {
+            return .existing(latest)
+        }
+        var n = sections.count + 1
+        while sections.contains(where: { $0.name == "Week \(n)" }) { n += 1 }
+        return .new("Week \(n)")
+    }
+
+    func resolve(_ choice: SectionChoice, course: String) -> String? {
+        switch choice {
+        case .existing(let s): s.slug
+        case .new(let name): createSection(course, name: name)?.slug
+        }
+    }
+
     func enqueue(_ urls: [URL], course: String, section: String) {
         var last = UserDefaults.standard.dictionary(forKey: "lastSection") as? [String: String] ?? [:]
         last[course] = section
         UserDefaults.standard.set(last, forKey: "lastSection")
+        var dates = UserDefaults.standard.dictionary(forKey: "lastSectionDate") as? [String: Date] ?? [:]
+        dates[course] = Date()
+        UserDefaults.standard.set(dates, forKey: "lastSectionDate")
         for url in urls {
             jobs.append(ImportJob(source: url, course: course, section: section))
         }
@@ -728,13 +783,15 @@ final class AppModel: ObservableObject {
     // MARK: - Studying
 
     /// Copies the study prompt, brings the AI app forward and tells the student to paste it.
+    /// The plain Study prompt is short enough to type ("Let's study CS 101"), so the hint says so.
     func study(_ action: StudyAction, course: Course, section: CourseSection? = nil) {
         let prompt = action.prompt(courseName: course.name, course: course.slug, section: section?.name)
         copy(prompt)
         if let app = studyApp ?? AIApp.allCases.first(where: isInstalled),
            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleIdentifier) {
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-            show("Prompt copied. In \(app.title), paste (⌘V) and press Return.")
+            show(action == .study ? "In \(app.title), press ⌘V and Return, or just type “study \(course.name)”."
+                                  : "Prompt copied. In \(app.title), press ⌘V and Return.")
         } else {
             show("Prompt copied. Paste it into your AI chat.")
         }

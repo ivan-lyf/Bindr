@@ -93,15 +93,32 @@ struct SectionLabel: View {
 }
 
 extension View {
-    /// Liquid Glass on macOS 26, a regular material card before that.
-    @ViewBuilder
+    /// A rounded card: Liquid Glass on macOS 26 when it's on in Settings, a plain fill otherwise.
     func card(tint: Color? = nil, padding: CGFloat = 12) -> some View {
-        if #available(macOS 26, *) {
-            self.padding(padding)
+        modifier(CardStyle(tint: tint, padding: padding))
+    }
+}
+
+/// Settings › General › Liquid Glass. Only offered on macOS 26; on by default.
+enum Glass {
+    static let key = "liquidGlass"
+    static var isAvailable: Bool {
+        if #available(macOS 26, *) { return true } else { return false }
+    }
+}
+
+private struct CardStyle: ViewModifier {
+    var tint: Color?
+    var padding: CGFloat
+    @AppStorage(Glass.key) private var glass = true
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *), glass {
+            content.padding(padding)
                 .glassEffect(.regular.tint(tint?.opacity(0.12)), in: .rect(cornerRadius: 14))
         } else {
-            self.padding(padding)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            content.padding(padding)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).fill((tint ?? .clear).opacity(0.06)))
         }
     }
@@ -193,28 +210,60 @@ struct CourseIcon: View {
     }
 }
 
-// MARK: - Liquid Glass (macOS 26), with the earlier look on macOS 14–15
+// MARK: - Liquid Glass (macOS 26, switchable in Settings), with the classic look otherwise
 
 extension View {
-    /// Buttons that start something: glass on macOS 26, bordered before.
-    @ViewBuilder
+    /// Buttons that start something: glass when Liquid Glass is on, bordered otherwise.
     func actionButtonStyle(prominent: Bool) -> some View {
-        if #available(macOS 26, *) {
-            if prominent { buttonStyle(.glassProminent) } else { buttonStyle(.glass) }
-        } else {
-            if prominent { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered) }
-        }
+        modifier(ActionButtonStyle(prominent: prominent))
     }
 
-    /// Things that float over the content, like the toast: glass on macOS 26, a material before.
-    /// The system swaps glass for a solid look when Reduce Transparency is on.
-    @ViewBuilder
+    /// Things that float over the content, like the toast. The system swaps glass for a solid
+    /// look when Reduce Transparency is on.
     func floatingBackground() -> some View {
-        if #available(macOS 26, *) {
-            glassEffect(.regular, in: Capsule())
+        modifier(FloatingBackground())
+    }
+
+    /// The popover's background: system glass, or a solid window color when Liquid Glass is off.
+    func popoverBackground() -> some View {
+        modifier(PopoverBackground())
+    }
+}
+
+private struct ActionButtonStyle: ViewModifier {
+    var prominent: Bool
+    @AppStorage(Glass.key) private var glass = true
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *), glass {
+            if prominent { content.buttonStyle(.glassProminent) } else { content.buttonStyle(.glass) }
         } else {
-            background(.thickMaterial, in: Capsule())
+            if prominent { content.buttonStyle(.borderedProminent) } else { content.buttonStyle(.bordered) }
+        }
+    }
+}
+
+private struct FloatingBackground: ViewModifier {
+    @AppStorage(Glass.key) private var glass = true
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *), glass {
+            content.glassEffect(.regular, in: Capsule())
+        } else {
+            content.background(.thickMaterial, in: Capsule())
                 .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+        }
+    }
+}
+
+private struct PopoverBackground: ViewModifier {
+    @AppStorage(Glass.key) private var glass = true
+
+    func body(content: Content) -> some View {
+        if Glass.isAvailable && !glass {
+            content.background(Color(nsColor: .windowBackgroundColor).padding(-40))
+        } else {
+            content
         }
     }
 }

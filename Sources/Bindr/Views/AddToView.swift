@@ -1,17 +1,17 @@
 import SwiftUI
 import BindrCore
 
-/// "Add “Lecture 7.pdf” to…": pick a course and section for dropped files.
+/// "Add “Lecture 7.pdf” to…": the only question is which course. Bindr picks the section
+/// (this week's, or a new "Week N"); "Change" lets the student pick another.
 struct AddToView: View {
     @EnvironmentObject var model: AppModel
     let drop: PendingDrop
 
     @State private var course = ""
-    @State private var section = ""
-    @State private var newSectionName = ""
+    @State private var choice: SectionChoice = .new("Week 1")
     @State private var newCourseName = ""
-
-    private static let newSectionTag = "__new__"
+    @State private var namingSection = false
+    @State private var sectionName = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -24,6 +24,7 @@ struct AddToView: View {
                         Text("Course").font(.subheadline.weight(.semibold))
                         TextField("Name your first course, e.g. CS 101", text: $newCourseName)
                             .textFieldStyle(.roundedBorder)
+                            .onSubmit(add)
                     }
                 } else {
                     Picker("Course", selection: $course) {
@@ -31,20 +32,9 @@ struct AddToView: View {
                             Label { Text(card.course.name) } icon: { Image(systemName: card.course.icon ?? "book.closed") }.tag(card.course.slug)
                         }
                     }
-                    .onChange(of: course) { _, _ in pickSection() }
+                    .onChange(of: course) { _, _ in choice = model.autoSection(for: course) }
+                    sectionLine
                 }
-                Picker("Section", selection: $section) {
-                    ForEach(sections) { s in Text(s.name).tag(s.slug) }
-                    if !sections.isEmpty { Divider() }
-                    Text("New section…").tag(Self.newSectionTag)
-                }
-                if section == Self.newSectionTag {
-                    TextField("Section name", text: $newSectionName)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit(add)
-                }
-                Text("Bindr keeps the originals and turns them into notes your AI can read. This takes a moment per file.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
             .padding(16)
             Spacer()
@@ -54,16 +44,47 @@ struct AddToView: View {
                 Button("Cancel") { model.pendingDrop = nil }.keyboardShortcut(.cancelAction)
                 Button("Add", action: add)
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+                    .actionButtonStyle(prominent: true)
                     .disabled(!canAdd)
             }
             .padding(12)
         }
         .onAppear {
             course = drop.course ?? model.continueCard?.course.slug ?? model.courses.first?.course.slug ?? ""
-            pickSection()
-            if let s = drop.section { section = s }
+            if let slug = drop.section, let s = sections.first(where: { $0.slug == slug }) {
+                choice = .existing(s)
+            } else {
+                choice = model.autoSection(for: course)
+            }
         }
+        .alert("New section", isPresented: $namingSection) {
+            TextField("e.g. Week 3: Sorting", text: $sectionName)
+            Button("OK") {
+                let name = sectionName.trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty { choice = .new(name) }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    /// "Goes in Week 3 · Change"
+    private var sectionLine: some View {
+        HStack(spacing: 4) {
+            Text("Goes in").foregroundStyle(.secondary)
+            Text(choice.name).fontWeight(.medium)
+            if case .new = choice { Text("(new)").foregroundStyle(.secondary) }
+            Spacer()
+            Menu("Change") {
+                ForEach(sections) { s in
+                    Button(s.name) { choice = .existing(s) }
+                }
+                if !sections.isEmpty { Divider() }
+                Button("New Section…") { sectionName = ""; namingSection = true }
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+        }
+        .font(.callout)
     }
 
     private var title: String {
@@ -87,38 +108,21 @@ struct AddToView: View {
         }
     }
 
-    /// Suggests the section used last for this course, else a new "Week N".
-    private func pickSection() {
-        let secs = sections
-        if let last = model.lastSection(for: course), secs.contains(where: { $0.slug == last }) {
-            section = last
-        } else if let first = secs.last {
-            section = first.slug
-        } else {
-            section = Self.newSectionTag
-        }
-        newSectionName = "Week \(secs.count + 1)"
-    }
-
     private var canAdd: Bool {
-        if model.courses.isEmpty && newCourseName.trimmingCharacters(in: .whitespaces).isEmpty { return false }
-        if section == Self.newSectionTag && newSectionName.trimmingCharacters(in: .whitespaces).isEmpty { return false }
-        return model.courses.isEmpty || !course.isEmpty
+        model.courses.isEmpty ? !newCourseName.trimmingCharacters(in: .whitespaces).isEmpty : !course.isEmpty
     }
 
     private func add() {
         guard canAdd else { return }
         var courseSlug = course
+        var section = choice
         if model.courses.isEmpty {
             guard let c = model.createCourse(name: newCourseName, icon: "book.closed", color: "blue", examDate: nil) else { return }
             courseSlug = c.slug
+            section = model.autoSection(for: courseSlug)
             model.onboarded = true
         }
-        var sectionSlug = section
-        if section == Self.newSectionTag {
-            guard let s = model.createSection(courseSlug, name: newSectionName) else { return }
-            sectionSlug = s.slug
-        }
+        guard let sectionSlug = model.resolve(section, course: courseSlug) else { return }
         model.enqueue(drop.urls, course: courseSlug, section: sectionSlug)
         if model.onboarded { model.route = [.course(courseSlug)] }
     }

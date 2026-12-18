@@ -32,6 +32,7 @@ struct CourseView: View {
             ScreenHeader(title: course.name, back: model.pop, course: course) {
                 Menu {
                     CourseMenuItems(course: course, includeOpen: false)
+                    Button("New Section…") { newSection = ""; addingSection = true }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -47,7 +48,6 @@ struct CourseView: View {
                     ForEach(card.sections) { sectionCard in
                         sectionView(sectionCard, course: course)
                     }
-                    addSectionRow
                     if card.fileCount == 0 { dropHint }
                 }
                 .padding(14)
@@ -77,6 +77,13 @@ struct CourseView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The notes and the original file go to the Trash. Your study progress is kept.")
+        }
+        .alert("New section", isPresented: $addingSection) {
+            TextField("e.g. Week 3: Sorting", text: $newSection)
+            Button("Add", action: addSection)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Optional. Bindr files new material by week on its own.")
         }
         .alert("Rename section", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $renameText)
@@ -109,24 +116,23 @@ struct CourseView: View {
         return .handled
     }
 
+    /// One line of numbers, what's waiting, and the Study button.
     private func overview(_ card: CourseCard) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                StatTile(value: card.topicCount == 0 ? "–" : "\(Int((card.fraction * 100).rounded()))%", label: "mastered")
-                StatTile(value: "\(card.review.count)", label: card.review.count == 1 ? "to review" : "to review")
-                if let days = card.course.daysToExam(), days >= 0 {
-                    StatTile(value: days == 0 ? "Today" : "\(days) d", label: "to the exam", tint: days <= 7 ? .orange : nil)
-                } else {
-                    StatTile(value: "\(card.topicCount)", label: card.topicCount == 1 ? "topic" : "topics")
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(card.summaryLine).font(.subheadline).foregroundStyle(.secondary)
+                if !card.review.isEmpty {
+                    ReviewList(items: Array(card.review.prefix(4)), more: card.review.count - 4)
                 }
+                StudyButton(course: card.course, prominent: true, fullWidth: true)
+                    .disabled(card.fileCount == 0)
             }
-            reviewCard(card)
+            .card()
             if let summary = card.lastSummary {
                 Text(lastSession(card, summary))
                     .font(.caption).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10).padding(.vertical, 8)
-                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .lineLimit(2)
+                    .padding(.horizontal, 4)
             }
         }
     }
@@ -134,41 +140,6 @@ struct CourseView: View {
     private func lastSession(_ card: CourseCard, _ summary: String) -> String {
         if let when = card.lastActivity { return "Last session, \(when.relativeDescription): \(summary)" }
         return "Last session: \(summary)"
-    }
-
-    @ViewBuilder
-    private func reviewCard(_ card: CourseCard) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(card.review.isEmpty ? "Nothing due today" : "Due today").font(.subheadline.weight(.semibold))
-                Spacer()
-                if card.review.isEmpty {
-                    StudyMenu(course: card.course, section: nil).disabled(card.fileCount == 0)
-                } else {
-                    Button(card.openMistakes > 0 ? "Review" : "Quiz Me") {
-                        model.study(card.openMistakes > 0 ? .weakSpots : .quiz, course: card.course)
-                    }
-                    .actionButtonStyle(prominent: true)
-                    .controlSize(.small)
-                }
-            }
-            .padding(.bottom, card.review.isEmpty ? 0 : 6)
-            ForEach(card.review.prefix(4)) { item in
-                Divider()
-                HStack(spacing: 8) {
-                    Circle().fill(item.isMistake ? Color.red : Color.orange).frame(width: 6, height: 6)
-                    Text(item.title).lineLimit(1)
-                    Spacer()
-                    Text(item.isMistake ? "missed last time" : "review").font(.caption).foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 6)
-            }
-            if card.review.count > 4 {
-                Divider()
-                Text("and \(card.review.count - 4) more").font(.caption).foregroundStyle(.secondary).padding(.top, 6)
-            }
-        }
-        .card()
     }
 
     private func sectionView(_ sectionCard: SectionCard, course: Course) -> some View {
@@ -180,37 +151,31 @@ struct CourseView: View {
                     Image(systemName: "plus")
                 }
                 .buttonStyle(.borderless)
+                .revealedOnHover()
                 .help("Add files to \(sectionCard.section.name)")
                 .accessibilityLabel("Add files to \(sectionCard.section.name)")
-                Menu {
-                    ForEach(StudyAction.allCases) { action in
-                        Button(action.title) { model.study(action, course: course, section: sectionCard.section) }
-                    }
-                    Divider()
-                    Button("Rename…") { renameText = sectionCard.section.name; renaming = sectionCard.section }
-                } label: {
+                Button { model.study(.study, course: course, section: sectionCard.section) } label: {
                     Image(systemName: "graduationcap")
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
+                .buttonStyle(.borderless)
+                .revealedOnHover()
                 .help("Study \(sectionCard.section.name)")
+                .accessibilityLabel("Study \(sectionCard.section.name)")
                 .disabled(sectionCard.materials.isEmpty)
             }
+            .modifier(HoverReveal())
             .contextMenu {
                 Button("Add Files…") { model.chooseFiles(course: slug, section: sectionCard.section.slug) }
-                Menu("Study") {
-                    ForEach(StudyAction.allCases) { action in
-                        Button(action.title) { model.study(action, course: course, section: sectionCard.section) }
-                    }
-                }
-                .disabled(sectionCard.materials.isEmpty)
+                Button("Study This Section") { model.study(.study, course: course, section: sectionCard.section) }
+                    .disabled(sectionCard.materials.isEmpty)
+                Menu("Study Another Way") { StudyModeItems(course: course, section: sectionCard.section) }
+                    .disabled(sectionCard.materials.isEmpty)
                 Divider()
                 Button("Rename…") { renameText = sectionCard.section.name; renaming = sectionCard.section }
             }
             VStack(spacing: 0) {
                 if sectionCard.materials.isEmpty {
-                    Text("Drop files here or click +").font(.caption).foregroundStyle(.secondary)
+                    Text("Drop files here").font(.caption).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10)
                 }
@@ -265,25 +230,9 @@ struct CourseView: View {
         return parts.joined(separator: " · ")
     }
 
-    private var addSectionRow: some View {
-        Group {
-            if addingSection {
-                HStack {
-                    TextField("Section name, e.g. Week 3: Sorting", text: $newSection)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit(addSection)
-                    Button("Add", action: addSection).disabled(newSection.trimmingCharacters(in: .whitespaces).isEmpty)
-                    Button("Cancel") { addingSection = false; newSection = "" }
-                }
-            } else {
-                Button { addingSection = true } label: { Label("New Section", systemImage: "plus") }
-                    .buttonStyle(.borderless)
-            }
-        }
-    }
-
     private func addSection() {
-        guard model.createSection(slug, name: newSection) != nil else { return }
+        guard !newSection.trimmingCharacters(in: .whitespaces).isEmpty,
+              model.createSection(slug, name: newSection) != nil else { return }
         newSection = ""
         addingSection = false
     }
@@ -322,19 +271,58 @@ func loadURLs(_ providers: [NSItemProvider], completion: @escaping @MainActor ([
     }
 }
 
-/// A small number with a label, for the course overview.
-struct StatTile: View {
-    var value: String
-    var label: String
-    var tint: Color? = nil
+/// Topics waiting for review: missed ones (red) first, then due ones (orange).
+struct ReviewList: View {
+    let items: [ReviewItem]
+    var more = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(value).font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(tint ?? .primary)
-            Text(label).font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(items) { item in
+                HStack(spacing: 8) {
+                    Circle().fill(item.isMistake ? Color.red : Color.orange).frame(width: 6, height: 6)
+                    Text(item.title).lineLimit(1)
+                    Spacer()
+                    Text(item.isMistake ? "missed last time" : "due").font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 5)
+                if item.id != items.last?.id { Divider().padding(.leading, 14) }
+            }
+            if more > 0 {
+                Text("and \(more) more").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card(padding: 10)
         .accessibilityElement(children: .combine)
     }
+}
+
+/// Shows a row's small buttons only while the pointer is over the row. Put `HoverReveal` on the
+/// row and `.revealedOnHover()` on the buttons.
+struct HoverReveal: ViewModifier {
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { hovering = $0 }
+            .environment(\.hoverRevealed, hovering)
+            .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+private struct HoverRevealedKey: EnvironmentKey { static let defaultValue = true }
+
+extension EnvironmentValues {
+    var hoverRevealed: Bool {
+        get { self[HoverRevealedKey.self] }
+        set { self[HoverRevealedKey.self] = newValue }
+    }
+}
+
+private struct RevealedOnHover: ViewModifier {
+    @Environment(\.hoverRevealed) private var shown
+    func body(content: Content) -> some View { content.opacity(shown ? 1 : 0) }
+}
+
+extension View {
+    func revealedOnHover() -> some View { modifier(RevealedOnHover()) }
 }

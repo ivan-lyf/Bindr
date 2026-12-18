@@ -5,54 +5,70 @@ struct HomeView: View {
     @EnvironmentObject var model: AppModel
     @State private var query = ""
     @State private var hits: [SearchHit] = []
+    @State private var searching = false
     @FocusState private var searchFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            searchBar
+            header
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if !query.isEmpty {
+                VStack(alignment: .leading, spacing: 16) {
+                    if searching && !query.isEmpty {
                         searchResults
                     } else if model.courses.isEmpty {
                         emptyState
                     } else {
-                        if let card = model.continueCard { continueCard(card) }
+                        if let card = model.continueCard { todayCard(card) }
                         coursesList
                     }
                 }
                 .padding(14)
             }
-            Divider()
             FooterStatus()
         }
         .onChange(of: query) { _, q in hits = model.search(q) }
     }
 
-    private var searchBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search notes…", text: $query)
-                .textFieldStyle(.plain)
-                .focused($searchFocused)
-            if !query.isEmpty {
-                Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+    /// "Bindr" with search and settings; ⌘F turns it into the search field, Esc turns it back.
+    private var header: some View {
+        HStack(spacing: 10) {
+            if searching {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search your notes", text: $query)
+                    .textFieldStyle(.plain)
+                    .focused($searchFocused)
+                    .onExitCommand(perform: closeSearch)
+                Button("Done", action: closeSearch).buttonStyle(.borderless)
+            } else {
+                Text("Bindr").font(.headline)
+                Spacer()
+                Button(action: openSearch) { Image(systemName: "magnifyingglass") }
                     .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("Clear search")
+                    .help("Search your notes (⌘F)")
+                    .accessibilityLabel("Search")
+                Button { model.openSettings(nil) } label: { Image(systemName: "gearshape") }
+                    .buttonStyle(.borderless)
+                    .help("Settings (⌘,)")
+                    .accessibilityLabel("Settings")
             }
-            Button { model.openSettings(nil) } label: { Image(systemName: "gearshape") }
-                .buttonStyle(.borderless)
-                .keyboardShortcut(",", modifiers: .command)
-                .help("Settings (⌘,)")
-                .accessibilityLabel("Settings")
             // Hidden shortcuts
-            Button("") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).hidden().frame(width: 0)
+            Button("", action: openSearch).keyboardShortcut("f", modifiers: .command).hidden().frame(width: 0)
+            Button("") { model.openSettings(nil) }.keyboardShortcut(",", modifiers: .command).hidden().frame(width: 0)
             Button("") { model.push(.newCourse) }.keyboardShortcut("n", modifiers: .command).hidden().frame(width: 0)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .frame(height: 42)
+    }
+
+    private func openSearch() {
+        searching = true
+        DispatchQueue.main.async { searchFocused = true }
+    }
+
+    private func closeSearch() {
+        query = ""
+        searching = false
     }
 
     private var emptyState: some View {
@@ -63,45 +79,35 @@ struct HomeView: View {
                 Text("Make a course, then drop your slides, PDFs and notes on the menu bar icon.")
             }
             Button("New Course") { model.push(.newCourse) }
-                .buttonStyle(.borderedProminent)
+                .actionButtonStyle(prominent: true)
                 .controlSize(.large)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 40)
     }
 
-    private func continueCard(_ card: CourseCard) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionLabel(text: "Continue")
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    CourseIcon(course: card.course, size: 22)
-                    Text(card.course.name)
-                        .font(.headline)
-                        .lineLimit(1)
-                    Spacer()
-                    ProgressRing(fraction: card.fraction, tint: .course(card.course.color))
+    /// The course to study now, what's waiting in it, and one Study button.
+    private func todayCard(_ card: CourseCard) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionLabel(text: "Today")
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    CourseIcon(course: card.course, size: 28)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(card.course.name).font(.headline).lineLimit(1)
+                        Text(card.summaryLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
                 }
-                Text(summary(card)).font(.subheadline).foregroundStyle(.secondary)
-                if let last = card.lastSummary {
-                    Text("Last time: \(last)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                if !card.review.isEmpty {
+                    ReviewList(items: Array(card.review.prefix(3)), more: card.review.count - 3)
                 }
-                StudyMenu(course: card.course, section: nil, prominent: true)
+                StudyButton(course: card.course, prominent: true, fullWidth: true)
             }
             .card(tint: .course(card.course.color))
             .contentShape(Rectangle())
             .onTapGesture { model.push(.course(card.course.slug)) }
         }
-    }
-
-    private func summary(_ card: CourseCard) -> String {
-        var parts: [String] = []
-        parts.append(card.dueToday == 0 ? "Nothing due" : "\(card.dueToday) topic\(card.dueToday == 1 ? "" : "s") due")
-        if card.openMistakes > 0 { parts.append("\(card.openMistakes) to review") }
-        if let days = card.course.daysToExam(), days >= 0 {
-            parts.append(days == 0 ? "Exam today" : "Exam in \(days) day\(days == 1 ? "" : "s")")
-        }
-        return parts.joined(separator: " · ")
     }
 
     private var coursesList: some View {
@@ -118,12 +124,11 @@ struct HomeView: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            if card.topicCount > 0 && card.fraction > 0 {
-                                ProgressRing(fraction: card.fraction, tint: .course(card.course.color), size: 20)
+                            if !card.review.isEmpty {
+                                Text("\(card.review.count) to review").font(.caption).foregroundStyle(.orange)
+                            } else if card.topicCount > 0 && card.fraction > 0 {
                                 Text("\(Int((card.fraction * 100).rounded()))%")
                                     .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                            } else {
-                                Text("new").font(.caption).foregroundStyle(.secondary)
                             }
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                         }
@@ -133,20 +138,14 @@ struct HomeView: View {
                     }
                     .buttonStyle(.plain)
                     .contextMenu { CourseMenuItems(course: card.course, includeOpen: true) }
-                    if card.id != model.courses.last?.id { Divider().padding(.leading, 40) }
+                    if card.id != model.courses.last?.id { Divider().padding(.leading, 48) }
                 }
-                Divider().padding(.leading, 40)
-                Button { model.push(.newCourse) } label: {
-                    Label("New Course", systemImage: "plus")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.accentColor)
             }
             .card(padding: 2)
+            Button { model.push(.newCourse) } label: { Label("New Course", systemImage: "plus") }
+                .buttonStyle(.borderless)
+                .padding(.leading, 4)
+                .padding(.top, 2)
         }
     }
 
@@ -189,7 +188,16 @@ struct HomeView: View {
 struct FooterStatus: View {
     @EnvironmentObject var model: AppModel
 
+    /// Shown while files convert, when one failed or just finished, or until the AI is connected.
+    private var visible: Bool {
+        !model.jobs.isEmpty || !AIApp.allCases.contains { model.isConfigured($0) }
+    }
+
     var body: some View {
+        if visible { bar }
+    }
+
+    private var bar: some View {
         Group {
             if let job = model.jobs.first(where: { $0.state == .converting }) ?? model.jobs.first(where: { $0.state == .waiting }) {
                 HStack(spacing: 8) {
@@ -215,13 +223,14 @@ struct FooterStatus: View {
                     .foregroundStyle(.green)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
+            } else if !AIApp.allCases.contains(where: { model.isConfigured($0) }) {
                 ConnectionSummary()
             }
         }
         .font(.callout)
         .padding(.horizontal, 14)
         .frame(height: 40)
+        .overlay(alignment: .top) { Divider() }
     }
 }
 
@@ -250,40 +259,38 @@ struct ConnectionSummary: View {
     }
 }
 
-/// The Study menu: copies a prompt and brings the AI app forward.
-struct StudyMenu: View {
+/// The one Study button. Bindr picks what to do (mistakes, then what's due, then new material);
+/// the specific ways to study are on right-click.
+struct StudyButton: View {
     @EnvironmentObject var model: AppModel
     var course: Course
     var section: CourseSection?
     var prominent = false
+    var fullWidth = false
 
     var body: some View {
-        let title = model.studyApp.map { "Study with \($0.title)" } ?? "Study"
-        Menu {
-            ForEach(StudyAction.allCases) { action in
-                Button { model.study(action, course: course, section: section) } label: {
-                    Label(action.title, systemImage: action.symbol)
-                }
-            }
-        } label: {
-            Label(title, systemImage: "graduationcap")
-        } primaryAction: {
-            model.study(.quiz, course: course, section: section)
+        Button { model.study(.study, course: course, section: section) } label: {
+            Label("Study", systemImage: "graduationcap")
+                .frame(maxWidth: fullWidth ? .infinity : nil)
         }
-        .menuStyle(.button)
-        .modifier(StudyButtonStyle(prominent: prominent))
-        .fixedSize()
-        .help("Click to start a quiz, or choose another way to study")
+        .actionButtonStyle(prominent: prominent)
+        .controlSize(prominent ? .large : .small)
+        .contextMenu { StudyModeItems(course: course, section: section) }
+        .help("Study with \(model.studyApp?.title ?? "your AI"). Right-click for other ways to study.")
     }
 }
 
-private struct StudyButtonStyle: ViewModifier {
-    var prominent: Bool
-    func body(content: Content) -> some View {
-        if prominent {
-            content.actionButtonStyle(prominent: true).controlSize(.large)
-        } else {
-            content.actionButtonStyle(prominent: false).controlSize(.small)
+/// Quiz, flashcards, weak spots, exam plan, explain: for right-click menus.
+struct StudyModeItems: View {
+    @EnvironmentObject var model: AppModel
+    var course: Course
+    var section: CourseSection?
+
+    var body: some View {
+        ForEach(StudyAction.modes) { action in
+            Button { model.study(action, course: course, section: section) } label: {
+                Label(action.title, systemImage: action.symbol)
+            }
         }
     }
 }
@@ -298,11 +305,8 @@ struct CourseMenuItems: View {
         if includeOpen {
             Button("Open") { model.push(.course(course.slug)) }
         }
-        Menu("Study") {
-            ForEach(StudyAction.allCases) { action in
-                Button(action.title) { model.study(action, course: course) }
-            }
-        }
+        Button("Study") { model.study(.study, course: course) }
+        Menu("Study Another Way") { StudyModeItems(course: course) }
         Button("Add Files…") { model.chooseFiles(course: course.slug) }
         Divider()
         Button("Edit Course…") { model.push(.editCourse(course.slug)) }

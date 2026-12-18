@@ -35,6 +35,7 @@ struct RootView: View {
             }
         }
         .frame(width: AppModel.popoverSize.width, height: AppModel.popoverSize.height)
+        .popoverBackground()
         .animation(.snappy(duration: 0.2), value: model.route)
         .animation(.snappy(duration: 0.2), value: model.toast)
         .onExitCommand { model.route.isEmpty ? model.closePopover() : model.pop() }

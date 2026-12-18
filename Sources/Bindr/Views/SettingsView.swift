@@ -4,29 +4,30 @@ import BindrCore
 /// Settings live in a standard Mac settings window (⌘,) with toolbar tabs; see `SettingsWindowController`.
 struct LearningSettings: View {
     @EnvironmentObject var model: AppModel
+    @AppStorage("showAdvancedLearning") private var advanced = false
 
     var body: some View {
         Form {
             Section {
                 LearningStylePicker(style: $model.prefs.style)
-            }
-            Section {
                 Toggle(isOn: $model.prefs.honestyGuard) {
                     Text("Hints, not answers")
                     Text("On homework, your AI guides you instead of solving it.")
                 }
-                Toggle(isOn: $model.prefs.onlyMyMaterial) {
-                    Text("Only use my material")
-                    Text("Your AI says so when your notes don't cover something.")
-                }
-                Toggle("Show where answers come from", isOn: $model.prefs.citeSources)
-                Toggle("Sum up at the end of each session", isOn: $model.prefs.sessionWrapup)
             }
             Section {
-                Stepper("Quiz length: \(model.prefs.quiz.length) questions", value: $model.prefs.quiz.length, in: 3...20)
-                Picker("Language", selection: $model.prefs.language) {
-                    ForEach(Self.languages, id: \.self) { code in
-                        Text(Locale.current.localizedString(forLanguageCode: code)?.capitalized ?? code).tag(code)
+                DisclosureGroup("Advanced", isExpanded: $advanced) {
+                    Toggle(isOn: $model.prefs.onlyMyMaterial) {
+                        Text("Only use my material")
+                        Text("Your AI says so when your notes don't cover something.")
+                    }
+                    Toggle("Show where answers come from", isOn: $model.prefs.citeSources)
+                    Toggle("Sum up at the end of each session", isOn: $model.prefs.sessionWrapup)
+                    Stepper("Quiz length: \(model.prefs.quiz.length) questions", value: $model.prefs.quiz.length, in: 3...20)
+                    Picker("Language", selection: $model.prefs.language) {
+                        ForEach(Self.languages, id: \.self) { code in
+                            Text(Locale.current.localizedString(forLanguageCode: code)?.capitalized ?? code).tag(code)
+                        }
                     }
                 }
             }
@@ -58,6 +59,7 @@ struct ConnectionsSettings: View {
 
 struct GeneralSettings: View {
     @EnvironmentObject var model: AppModel
+    @AppStorage(Glass.key) private var glass = true
 
     var body: some View {
         Form {
@@ -65,6 +67,14 @@ struct GeneralSettings: View {
                 Toggle("Open Bindr at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.launchAtLogin = $0 }))
                     .disabled(!model.isBundledApp)
                 LabeledContent("Open Bindr from anywhere") { Text("⌥⌘B").monospaced() }
+            }
+            if Glass.isAvailable {
+                Section {
+                    Toggle("Liquid Glass", isOn: $glass)
+                } footer: {
+                    Text("See-through glass for Bindr's window, cards and buttons. Turn it off for a solid, classic look.")
+                        .foregroundStyle(.secondary)
+                }
             }
             Section {
                 LabeledContent("Library") {

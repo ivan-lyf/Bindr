@@ -2,11 +2,15 @@ import Foundation
 
 /// The study actions shared by the popover's Study buttons and the MCP server's prompts.
 public enum StudyAction: String, Sendable, CaseIterable, Identifiable {
-    case quiz, flashcards, weakSpots = "review-weak-spots", examPlan = "exam-plan", explain
+    case study, quiz, flashcards, weakSpots = "review-weak-spots", examPlan = "exam-plan", explain
     public var id: String { rawValue }
+
+    /// The specific ways to study, offered on right-click. `.study` picks among them by itself.
+    public static var modes: [StudyAction] { allCases.filter { $0 != .study } }
 
     public var title: String {
         switch self {
+        case .study: "Study"
         case .quiz: "Quiz me"
         case .flashcards: "Flashcards"
         case .weakSpots: "Review my weak spots"
@@ -17,6 +21,7 @@ public enum StudyAction: String, Sendable, CaseIterable, Identifiable {
 
     public var symbol: String {
         switch self {
+        case .study: "graduationcap"
         case .quiz: "checklist"
         case .flashcards: "rectangle.on.rectangle"
         case .weakSpots: "bandage"
@@ -27,6 +32,7 @@ public enum StudyAction: String, Sendable, CaseIterable, Identifiable {
 
     public var summary: String {
         switch self {
+        case .study: "Picks what to do: mistakes first, then what's due, then new material"
         case .quiz: "Questions on a course or section, one at a time"
         case .flashcards: "Make flashcards from the material"
         case .weakSpots: "Go over open mistakes and due topics"
@@ -40,6 +46,9 @@ public enum StudyAction: String, Sendable, CaseIterable, Identifiable {
         let scope = section.map { "\(courseName), \($0)" } ?? courseName
         let intro = "We're studying \(scope) in Bindr (course id `\(course)`)."
         switch self {
+        case .study:
+            // Short on purpose: students can type it themselves. The server's instructions say what a session is.
+            return "Let's study \(scope) with Bindr."
         case .quiz:
             return "\(intro) Quiz me on it. Start a session, check what's due, then ask me one question at a time and record each answer."
         case .flashcards:

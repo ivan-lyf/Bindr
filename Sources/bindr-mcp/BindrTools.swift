@@ -116,6 +116,7 @@ struct BindrTools {
         s += "\n\nHow to use the tools:\n"
         s += "- Call list_courses first. Use get_course for a course's map, then search and read_material to read only the sections you need. Don't ask the student to upload files.\n"
         s += "- Course preferences can differ: call get_study_preferences(course) when you start on a course.\n"
+        s += "- When the student asks to study (\"Let's study CS 101\", \"study biology\"), run a session: start_session, go over open mistakes first (get_mistakes), then due topics (get_due_reviews), then material they haven't covered. Ask one question at a time, record_answer after each, and end_session with a one-line summary.\n"
         s += "- Pictures of diagrams and scanned pages are linked in the notes; mention them when relevant.\n"
         if !courses.isEmpty {
             s += "\nCourses: " + courses.map { "\($0.emoji) \($0.name) (`\($0.slug)`)" }.joined(separator: ", ")
