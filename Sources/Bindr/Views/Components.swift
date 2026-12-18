@@ -30,9 +30,10 @@ struct ProgressRing: View {
         ZStack {
             Circle().stroke(tint.opacity(0.18), lineWidth: lineWidth)
             Circle()
-                .trim(from: 0, to: max(0.001, min(1, fraction)))
+                .trim(from: 0, to: min(1, fraction))
                 .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
+                .opacity(fraction > 0 ? 1 : 0)
             if showsLabel {
                 Text("\(Int((fraction * 100).rounded()))%")
                     .font(.system(size: size * 0.24, weight: .semibold, design: .rounded))
@@ -50,6 +51,7 @@ struct ProgressRing: View {
 struct ScreenHeader<Trailing: View>: View {
     var title: String
     var back: (() -> Void)?
+    var course: Course? = nil
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
@@ -63,6 +65,7 @@ struct ScreenHeader<Trailing: View>: View {
                 .help("Back")
                 .accessibilityLabel("Back")
             }
+            if let course { CourseIcon(course: course, size: 20) }
             Text(title).font(.headline).lineLimit(1)
             Spacer(minLength: 4)
             trailing()
@@ -137,8 +140,7 @@ struct ToastView: View {
             .multilineTextAlignment(.center)
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
-            .background(.thickMaterial, in: Capsule())
-            .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+            .floatingBackground()
             .padding(.bottom, 52)
             .padding(.horizontal, 16)
             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -153,6 +155,66 @@ extension Date {
     }
 }
 
-enum Emoji {
-    static let suggestions = ["📘", "🧬", "💻", "📐", "🧪", "🌍", "📜", "🎨", "🎵", "⚖️", "💼", "🧠", "🩺", "🏛️", "🔭", "✍️"]
+/// A course's icon: an SF Symbol on a rounded tile in the course color, like Reminders lists.
+/// Courses from before icons show their emoji on the tile instead.
+struct CourseIcon: View {
+    var symbol: String?
+    var emoji: String = "📘"
+    var color: String
+    var size: CGFloat = 24
+
+    init(course: Course, size: CGFloat = 24) {
+        self.symbol = course.icon
+        self.emoji = course.emoji
+        self.color = course.color
+        self.size = size
+    }
+
+    init(symbol: String, color: String, size: CGFloat) {
+        self.symbol = symbol
+        self.color = color
+        self.size = size
+    }
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+            .fill(Color.course(color))
+            .frame(width: size, height: size)
+            .overlay {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: size * 0.52, weight: .medium))
+                        .foregroundStyle(.white)
+                } else {
+                    Text(emoji).font(.system(size: size * 0.62))
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Liquid Glass (macOS 26), with the earlier look on macOS 14–15
+
+extension View {
+    /// Buttons that start something: glass on macOS 26, bordered before.
+    @ViewBuilder
+    func actionButtonStyle(prominent: Bool) -> some View {
+        if #available(macOS 26, *) {
+            if prominent { buttonStyle(.glassProminent) } else { buttonStyle(.glass) }
+        } else {
+            if prominent { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered) }
+        }
+    }
+
+    /// Things that float over the content, like the toast: glass on macOS 26, a material before.
+    /// The system swaps glass for a solid look when Reduce Transparency is on.
+    @ViewBuilder
+    func floatingBackground() -> some View {
+        if #available(macOS 26, *) {
+            glassEffect(.regular, in: Capsule())
+        } else {
+            background(.thickMaterial, in: Capsule())
+                .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+        }
+    }
 }

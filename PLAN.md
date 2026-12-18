@@ -146,7 +146,7 @@ Add "Lecture 7.pdf" to…
 | Audio/video | **AVFoundation** (extract audio and frames) + **WhisperKit** (local transcription with Core ML) | No ffmpeg, no API key |
 | Slide-change detection | Vision `VNGenerateImageFeaturePrintRequest` distance between sampled frames | Built in |
 | MCP server | Swift command-line helper **`bindr-mcp`** inside the app bundle: a small hand-written JSON-RPC loop over stdio (tools, prompts, resources) | Shares `BindrCore` with the app; no SDK dependency for a few hundred lines of protocol |
-| Git | **libgit2** embedded, with the Git data stored outside Documents | Avoids the macOS developer-tools prompt and iCloud corruption |
+| Git | A small built-in **Git object writer** in `BindrCore` (SHA-1 via CryptoKit, zlib via Foundation), with the Git data stored outside Documents | Real Git format (`git log`, `git status` and agents work) without libgit2 or the macOS developer-tools prompt; avoids iCloud corruption. GitHub push (Phase 4) may still need libgit2 or a pack writer |
 | GitHub | OAuth **device flow**, token in **Keychain**, REST API to create the repo | No password typing |
 | Notifications | UserNotifications | "Ready to study" |
 | Shortcuts | App Intents | "Add file to course" in Shortcuts and Spotlight |
@@ -463,8 +463,11 @@ Phase 0 was folded into Phase 1: the prototype was built directly in Swift with 
 - App: status item with drop target, progress ring, done/attention states, right-click menu, ⌥⌘B hotkey; popover with home, course, add-to, settings ("How I learn", connections, launch at login), connect and onboarding screens; Study buttons copy a prompt and open the AI app; background job queue persisted in `jobs.json`; notifications.
 - Connect: Claude via `claude_desktop_config.json` (with backup), ChatGPT/Codex via `~/.codex/config.toml`, Claude Code via the library's `.mcp.json`.
 - `scripts/build-app.sh` assembles an ad-hoc-signed `build/Bindr.app`; `swift test` covers core logic and conversion.
+- Version history (2026-12-17): `History` writes snapshot commits into `~/Library/Application Support/Bindr/git/<library-id>` (loose objects only, `gc.auto = 0`, plus a Git index so `git status` is clean); the library gets a `.git` file pointing there, unless the student already keeps their own `.git` folder. Snapshots after imports and edits, when the popover opens, and every 5 minutes (catches AI and Finder changes). "Version History…" on a note lists versions with a preview and restores one, saving the current version first. Debug builds can render every screen to PNG (`BINDR_SNAPSHOTS=<folder>`).
+- Mac conventions (2026-12-17): settings moved to a standard Settings window (⌘,, toolbar tabs General / Learning / Connections); a hidden main menu so ⌘W, ⌘Q and Edit shortcuts work; in a course, the highlight follows the pointer and ↑↓, Return (open), Space (Quick Look), ⌫ (remove) work; ⌘Z undoes removing a note or restoring a version; right-click menus match the ⋯ menus; "Ready to study" notifications have a Study Now button.
+- UI refresh (2026-12-17): course icons are SF Symbols on color tiles (`icon:` in `course.md`, emoji kept for Markdown); the course screen shows mastered / to review / days to exam, a Due today list and the last session; version history is a timeline with who, lines changed, Preview / Changes and Quick Look; on macOS 26 action buttons and the toast use Liquid Glass (bordered and material on 14–15).
 
-**Not yet:** Git version history (libgit2), `.mcpb` extension, FSEvents watching (Finder drops, live log updates; the popover reloads when opened), Quick Look, XLSX, Finder Quick Action / Share menu, App Intents, moving the library location, `.claude/skills`, "Open in…", audio/video, GitHub backup, exports, Sparkle, notarized DMG.
+**Not yet:** restoring deleted files, `.mcpb` extension, FSEvents watching (Finder drops, live log updates; the popover reloads when opened), Quick Look, XLSX, Finder Quick Action / Share menu, App Intents, moving the library location, `.claude/skills`, "Open in…", audio/video, GitHub backup, exports, Sparkle, notarized DMG.
 
 ---
 

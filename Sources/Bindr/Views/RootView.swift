@@ -38,6 +38,13 @@ struct RootView: View {
         .animation(.snappy(duration: 0.2), value: model.route)
         .animation(.snappy(duration: 0.2), value: model.toast)
         .onExitCommand { model.route.isEmpty ? model.closePopover() : model.pop() }
+        .background {
+            // ⌘Z takes back Bindr's last change. Disabled when there is none, so text fields keep their own undo.
+            Button("Undo") { model.undo() }
+                .keyboardShortcut("z", modifiers: .command)
+                .disabled(model.undoStep == nil)
+                .hidden()
+        }
     }
 
     @ViewBuilder
@@ -47,8 +54,8 @@ struct RootView: View {
         case .course(let slug): CourseView(slug: slug)
         case .newCourse: CourseEditor(existing: nil)
         case .editCourse(let slug): CourseEditor(existing: model.card(slug)?.course)
-        case .settings: SettingsView()
         case .connect: ConnectView()
+        case .history(let material): HistoryView(material: material)
         }
     }
 }

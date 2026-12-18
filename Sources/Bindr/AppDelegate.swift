@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSDr
     private let popover = NSPopover()
     private var model: AppModel!
     private var hotKey: HotKey?
+    private lazy var settingsWindow = SettingsWindowController(model: model)
     private var cancellables = Set<AnyCancellable>()
     private var dragHover = false { didSet { updateIcon(model.iconState) } }
 
@@ -35,8 +36,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSDr
         popover.contentViewController = NSHostingController(rootView: RootView().environmentObject(model))
 
         model.showPopover = { [weak self] in self?.showPopover() }
+        model.openSettings = { [weak self] tab in self?.settingsWindow.show(tab: tab) }
+        NSApp.mainMenu = Self.mainMenu(target: self)
         model.closePopover = { [weak self] in self?.popover.performClose(nil) }
         model.setPopoverPinned = { [weak self] pinned in self?.popover.behavior = pinned ? .applicationDefined : .transient }
+        QuickLook.shared.setPinned = { [weak self] pinned in self?.popover.behavior = pinned ? .applicationDefined : .transient }
         model.$iconState
             .sink { [weak self] state in self?.updateIcon(state) }
             .store(in: &cancellables)
@@ -72,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSDr
     private func showPopover() {
         guard let button = statusItem.button else { return }
         model.reload()
+        model.snapshot()
         NSApp.activate()
         if !popover.isShown {
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
@@ -100,9 +105,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSDr
         NSWorkspace.shared.open(model.library.root)
     }
 
-    @objc private func openSettings() {
-        model.route = [.settings]
-        showPopover()
+    @objc func openSettings() {
+        settingsWindow.show()
+    }
+
+    /// Never shown (menu bar apps have no menu bar of their own), but it makes the standard
+    /// shortcuts work: ⌘, ⌘W ⌘Q and the Edit commands in text fields.
+    private static func mainMenu(target: AppDelegate) -> NSMenu {
+        let main = NSMenu()
+        let app = NSMenu(title: "Bindr")
+        app.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = target
+        app.addItem(.separator())
+        app.addItem(withTitle: "Quit Bindr", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let file = NSMenu(title: "File")
+        file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        for menu in [app, file, edit] {
+            let item = NSMenuItem(title: menu.title, action: nil, keyEquivalent: "")
+            item.submenu = menu
+            main.addItem(item)
+        }
+        return main
     }
 
     // MARK: Drag and drop on the icon

@@ -8,7 +8,7 @@ struct OnboardingView: View {
     @State private var course: Course?
 
     @State private var name = ""
-    @State private var emoji = "📘"
+    @State private var icon = "book.closed"
     @State private var color = "blue"
     @State private var hasExam = false
     @State private var examDate = Calendar.current.date(byAdding: .day, value: 30, to: Date()) ?? Date()
@@ -69,9 +69,9 @@ struct OnboardingView: View {
         switch step {
         case 0:
             if course == nil {
-                course = model.createCourse(name: name, emoji: emoji, color: color, examDate: hasExam ? examDate : nil)
+                course = model.createCourse(name: name, icon: icon, color: color, examDate: hasExam ? examDate : nil)
             } else if var c = course {
-                c.name = name; c.emoji = emoji; c.color = color; c.examDate = hasExam ? examDate : nil
+                c.name = name; c.icon = icon; c.emoji = Course.emoji(for: icon); c.color = color; c.examDate = hasExam ? examDate : nil
                 model.updateCourse(c)
                 course = c
             }
@@ -96,7 +96,7 @@ struct OnboardingView: View {
                 Text("Turn your slides, PDFs and notes into a library your AI can tutor you from. Start with one course.")
                     .foregroundStyle(.secondary)
             }
-            CourseFields(name: $name, emoji: $emoji, color: $color, hasExam: $hasExam, examDate: $examDate)
+            CourseFields(name: $name, icon: $icon, color: $color, hasExam: $hasExam, examDate: $examDate)
         }
     }
 

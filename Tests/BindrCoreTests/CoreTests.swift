@@ -280,3 +280,99 @@ func makeLibrary() throws -> Library {
         #expect(store.topics("cs101").map(\.id) == ["merge-sort", "quicksort"])
     }
 }
+
+@Suite struct HistoryTests {
+    func makeHistory() throws -> (Library, History) {
+        let lib = try makeLibrary()
+        let storage = FileManager.default.temporaryDirectory.appending(path: "bindr-git-\(UUID().uuidString)", directoryHint: .isDirectory)
+        return (lib, History(library: lib, storage: storage))
+    }
+
+    @Test func zlibRoundTrip() throws {
+        let text = Data(String(repeating: "merge sort splits the list in half. ", count: 400).utf8)
+        #expect(try Zlib.decompress(Zlib.compress(text)) == text)
+        #expect(Zlib.adler32(Data("Wikipedia".utf8)) == 0x11E60398)
+        // Same id Git gives `printf 'hello\n' | git hash-object --stdin`.
+        #expect(History.objectID("blob", Data("hello\n".utf8)) == "ce013625030ba8dba906f756967f9e9ca394464a")
+    }
+
+    @Test func snapshotsVersionsAndRestore() throws {
+        let (lib, history) = try makeHistory()
+        let store = LibraryStore(lib)
+        let course = try store.createCourse(name: "CS 101")
+        let section = try store.createSection(course.slug, name: "Week 1")
+        let note = lib.sectionDir(course.slug, section.slug).appending(path: "lecture-01.md")
+        try "# Lecture 1\nFirst draft\n".write(atomicallyTo: note)
+        try FileManager.default.ensureDirectory(lib.sourcesDir(course.slug))
+        try "original".write(atomicallyTo: lib.sourcesDir(course.slug).appending(path: "Lecture 1.pdf"))
+
+        let first = try history.commit("Added Lecture 1")
+        #expect(first != nil)
+        #expect(try history.commit("Nothing changed") == nil)
+
+        try "# Lecture 1\nSecond draft\n".write(atomicallyTo: note)
+        try #require(try history.commit("Edited Lecture 1") != nil)
+
+        let path = lib.relativePath(of: note)
+        let versions = history.versions(of: path)
+        #expect(versions.count == 2)
+        #expect(versions.first?.message == "Edited Lecture 1")
+        #expect(versions.first?.blob == history.currentBlob(of: path))
+        #expect(String(decoding: try history.contents(of: versions[1]), as: UTF8.self).contains("First draft"))
+
+        // Originals and caches are never saved.
+        let head = try #require(history.headCommit())
+        let tree = try history.readCommit(head).tree
+        #expect(try history.lookup("\(course.slug)/_sources/Lecture 1.pdf", inTree: tree) == nil)
+        #expect(try history.lookup("AGENTS.md", inTree: tree) != nil)
+
+        try history.restore(path, to: versions[1])
+        #expect(try String(contentsOf: note, encoding: .utf8).contains("First draft"))
+        let after = history.versions(of: path)
+        #expect(after.count == 3)
+        #expect(after.first?.message.hasPrefix("Restored") == true)
+        #expect(after[1].message.hasPrefix("Before restoring") || after[1].message == "Edited Lecture 1")
+
+        // The library points at the repository through a one-line .git file.
+        let gitFile = try String(contentsOf: lib.root.appending(path: ".git"), encoding: .utf8)
+        #expect(gitFile == "gitdir: \(history.gitDir.path)\n")
+    }
+
+    @Test func gitReadsTheRepository() throws {
+        let git = URL(fileURLWithPath: "/usr/bin/git")
+        let probe = Process()
+        probe.executableURL = URL(fileURLWithPath: "/usr/bin/xcode-select")
+        probe.arguments = ["-p"]
+        probe.standardOutput = FileHandle.nullDevice
+        probe.standardError = FileHandle.nullDevice
+        try probe.run(); probe.waitUntilExit()
+        guard probe.terminationStatus == 0 else { return }   // no developer tools: nothing to compare with
+
+        let (lib, history) = try makeHistory()
+        let course = try LibraryStore(lib).createCourse(name: "BIO 110")
+        try "Cells\n".write(atomicallyTo: lib.courseDir(course.slug).appending(path: "notes é.md"))
+        try history.commit("One")
+        try "Cells and more\n".write(atomicallyTo: lib.courseDir(course.slug).appending(path: "notes é.md"))
+        try history.commit("Two")
+
+        func run(_ args: [String]) throws -> (Int32, String) {
+            let p = Process()
+            p.executableURL = git
+            p.arguments = ["-C", lib.root.path] + args
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            p.standardError = pipe
+            try p.run()
+            let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            p.waitUntilExit()
+            return (p.terminationStatus, out)
+        }
+        let fsck = try run(["fsck", "--strict", "--no-dangling"])
+        #expect(fsck.0 == 0, "\(fsck.1)")
+        let log = try run(["log", "--format=%s"])
+        #expect(log.1 == "Two\nOne\n")
+        let status = try run(["status", "--porcelain"])
+        #expect(status.0 == 0)
+        #expect(status.1.isEmpty, "\(status.1)")
+    }
+}

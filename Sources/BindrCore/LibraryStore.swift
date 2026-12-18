@@ -73,6 +73,7 @@ public struct LibraryStore: Sendable {
             slug: slug,
             name: front["name"] ?? Slug.humanize(slug),
             emoji: front["emoji"] ?? "📘",
+            icon: front["icon"].flatMap { $0.isEmpty ? nil : $0 },
             color: front["color"] ?? "blue",
             examDate: front["exam_date"].flatMap { BindrDate.day($0) },
             overrides: overrides
@@ -80,11 +81,12 @@ public struct LibraryStore: Sendable {
     }
 
     @discardableResult
-    public func createCourse(name: String, emoji: String = "📘", color: String = "blue", examDate: Date? = nil) throws -> Course {
+    public func createCourse(name: String, emoji: String = "📘", icon: String? = nil, color: String = "blue", examDate: Date? = nil) throws -> Course {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw BindrError.invalid("Give the course a name.") }
         let slug = Slug.unique(Slug.course(trimmed)) { fm.fileExists(atPath: library.courseDir($0).path) || $0.hasPrefix("_") }
-        let course = Course(slug: slug, name: trimmed, emoji: emoji.isEmpty ? "📘" : emoji, color: color, examDate: examDate)
+        let course = Course(slug: slug, name: trimmed, emoji: icon.map(Course.emoji(for:)) ?? (emoji.isEmpty ? "📘" : emoji),
+                            icon: icon, color: color, examDate: examDate)
         try fm.ensureDirectory(library.courseDir(slug))
         try fm.ensureDirectory(library.studyDir(slug))
         try writeCourseFile(course, body: nil)
@@ -110,7 +112,8 @@ public struct LibraryStore: Sendable {
     private func writeCourseFile(_ course: Course, body: String?) throws {
         var front = FrontMatter()
         front["name"] = course.name
-        front["emoji"] = course.emoji
+        front["emoji"] = course.icon.map(Course.emoji(for:)) ?? course.emoji
+        if let icon = course.icon { front["icon"] = icon }
         front["color"] = course.color
         if let d = course.examDate { front.setRaw("exam_date", BindrDate.dayString(d)) }
         for (k, v) in course.overrides.sorted(by: { $0.key < $1.key }) { front[k] = v }
@@ -211,17 +214,40 @@ public struct LibraryStore: Sendable {
     }
 
     /// Moves a converted note, its images and its original to the Trash.
-    public func deleteMaterial(_ material: StudyMaterial) throws {
+    /// Returns each file's original and Trash location, so the removal can be undone.
+    @discardableResult
+    public func deleteMaterial(_ material: StudyMaterial) throws -> [(from: URL, trashed: URL)] {
         let url = try library.resolve(material.path)
         let course = material.path.split(separator: "/").first.map(String.init) ?? ""
+        var moved: [(URL, URL)] = []
+        func trash(_ item: URL) throws {
+            var result: NSURL?
+            try fm.trashItem(at: item, resultingItemURL: &result)
+            if let result { moved.append((item, result as URL)) }
+        }
         let assets = url.deletingPathExtension().appendingPathExtension("assets")
-        if fm.fileExists(atPath: assets.path) { try? fm.trashItem(at: assets, resultingItemURL: nil) }
+        if fm.fileExists(atPath: assets.path) { try? trash(assets) }
         if let source = material.source, let src = try? library.resolve("\(course)/\(source)"),
            fm.fileExists(atPath: src.path) {
-            try? fm.trashItem(at: src, resultingItemURL: nil)
+            try? trash(src)
         }
-        try fm.trashItem(at: url, resultingItemURL: nil)
+        try trash(url)
         SearchIndex.remove(path: material.path, library: library)
+        try regenerateIndex(course)
+        return moved
+    }
+
+    /// Puts files removed by `deleteMaterial` back where they were.
+    public func undoDelete(_ moved: [(from: URL, trashed: URL)], material: StudyMaterial) throws {
+        for item in moved where fm.fileExists(atPath: item.trashed.path) && !fm.fileExists(atPath: item.from.path) {
+            try fm.ensureDirectory(item.from.deletingLastPathComponent())
+            try fm.moveItem(at: item.trashed, to: item.from)
+        }
+        let url = try library.resolve(material.path)
+        if let markdown = try? String(contentsOf: url, encoding: .utf8) {
+            try? SearchIndex(library: library).index(path: material.path, markdown: markdown)
+        }
+        let course = material.path.split(separator: "/").first.map(String.init) ?? ""
         try regenerateIndex(course)
     }
 

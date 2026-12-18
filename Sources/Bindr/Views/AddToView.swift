@@ -28,7 +28,7 @@ struct AddToView: View {
                 } else {
                     Picker("Course", selection: $course) {
                         ForEach(model.courses) { card in
-                            Text("\(card.course.emoji) \(card.course.name)").tag(card.course.slug)
+                            Label { Text(card.course.name) } icon: { Image(systemName: card.course.icon ?? "book.closed") }.tag(card.course.slug)
                         }
                     }
                     .onChange(of: course) { _, _ in pickSection() }
@@ -110,7 +110,7 @@ struct AddToView: View {
         guard canAdd else { return }
         var courseSlug = course
         if model.courses.isEmpty {
-            guard let c = model.createCourse(name: newCourseName, emoji: "📘", color: "blue", examDate: nil) else { return }
+            guard let c = model.createCourse(name: newCourseName, icon: "book.closed", color: "blue", examDate: nil) else { return }
             courseSlug = c.slug
             model.onboarded = true
         }

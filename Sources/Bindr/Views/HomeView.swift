@@ -42,7 +42,7 @@ struct HomeView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityLabel("Clear search")
             }
-            Button { model.push(.settings) } label: { Image(systemName: "gearshape") }
+            Button { model.openSettings(nil) } label: { Image(systemName: "gearshape") }
                 .buttonStyle(.borderless)
                 .keyboardShortcut(",", modifiers: .command)
                 .help("Settings (⌘,)")
@@ -75,7 +75,8 @@ struct HomeView: View {
             SectionLabel(text: "Continue")
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("\(card.course.emoji) \(card.course.name)")
+                    CourseIcon(course: card.course, size: 22)
+                    Text(card.course.name)
                         .font(.headline)
                         .lineLimit(1)
                     Spacer()
@@ -110,7 +111,7 @@ struct HomeView: View {
                 ForEach(model.courses) { card in
                     Button { model.push(.course(card.course.slug)) } label: {
                         HStack(spacing: 10) {
-                            Text(card.course.emoji).font(.title3)
+                            CourseIcon(course: card.course, size: 28)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(card.course.name).lineLimit(1)
                                 Text(card.fileCount == 0 ? "No files yet" : "\(card.fileCount) file\(card.fileCount == 1 ? "" : "s")")
@@ -131,6 +132,7 @@ struct HomeView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .contextMenu { CourseMenuItems(course: card.course, includeOpen: true) }
                     if card.id != model.courses.last?.id { Divider().padding(.leading, 40) }
                 }
                 Divider().padding(.leading, 40)
@@ -159,7 +161,7 @@ struct HomeView: View {
                     Button { model.open(hit) } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack {
-                                Text(model.card(hit.course)?.course.emoji ?? "📘")
+                                if let c = model.card(hit.course)?.course { CourseIcon(course: c, size: 16) }
                                 Text(hit.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                                 if let page = hit.ref.split(separator: "#").last, hit.ref.contains("#") {
                                     Text(page.replacingOccurrences(of: "p", with: "p. ")).font(.caption).foregroundStyle(.secondary)
@@ -279,9 +281,31 @@ private struct StudyButtonStyle: ViewModifier {
     var prominent: Bool
     func body(content: Content) -> some View {
         if prominent {
-            content.buttonStyle(.borderedProminent).controlSize(.large)
+            content.actionButtonStyle(prominent: true).controlSize(.large)
         } else {
-            content.buttonStyle(.bordered).controlSize(.small)
+            content.actionButtonStyle(prominent: false).controlSize(.small)
         }
+    }
+}
+
+/// One menu for a course, used by its ⋯ button and by right-clicking it, so both always match.
+struct CourseMenuItems: View {
+    @EnvironmentObject var model: AppModel
+    let course: Course
+    var includeOpen: Bool
+
+    var body: some View {
+        if includeOpen {
+            Button("Open") { model.push(.course(course.slug)) }
+        }
+        Menu("Study") {
+            ForEach(StudyAction.allCases) { action in
+                Button(action.title) { model.study(action, course: course) }
+            }
+        }
+        Button("Add Files…") { model.chooseFiles(course: course.slug) }
+        Divider()
+        Button("Edit Course…") { model.push(.editCourse(course.slug)) }
+        Button("Show in Finder") { NSWorkspace.shared.open(model.library.courseDir(course.slug)) }
     }
 }

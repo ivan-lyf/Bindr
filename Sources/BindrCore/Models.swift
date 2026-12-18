@@ -35,6 +35,9 @@ public struct Course: Sendable, Identifiable, Hashable {
     public var slug: String
     public var name: String
     public var emoji: String
+    /// An SF Symbol name shown on a tile in the course color. Courses made before icons had
+    /// only an emoji; the emoji is still written so Markdown and the AI see a picture too.
+    public var icon: String?
     public var color: String
     public var examDate: Date?
     /// Per-course preference overrides read from `course.md` (e.g. `style: brief`).
@@ -42,17 +45,30 @@ public struct Course: Sendable, Identifiable, Hashable {
 
     public var id: String { slug }
 
-    public init(slug: String, name: String, emoji: String = "📘", color: String = "blue",
+    public init(slug: String, name: String, emoji: String = "📘", icon: String? = nil, color: String = "blue",
                 examDate: Date? = nil, overrides: [String: String] = [:]) {
         self.slug = slug
         self.name = name
         self.emoji = emoji
+        self.icon = icon
         self.color = color
         self.examDate = examDate
         self.overrides = overrides
     }
 
-    static let knownKeys: Set<String> = ["name", "emoji", "color", "exam_date"]
+    static let knownKeys: Set<String> = ["name", "emoji", "icon", "color", "exam_date"]
+
+    /// Course icons: an SF Symbol and the emoji that stands for it in Markdown.
+    public static let icons: [(symbol: String, emoji: String)] = [
+        ("book.closed", "📘"), ("laptopcomputer", "💻"), ("function", "➗"), ("atom", "⚛️"),
+        ("flask", "🧪"), ("leaf", "🌿"), ("brain.head.profile", "🧠"), ("stethoscope", "🩺"),
+        ("globe.americas", "🌍"), ("building.columns", "🏛️"), ("chart.bar.xaxis", "📊"), ("dollarsign.circle", "💰"),
+        ("scalemass", "⚖️"), ("paintpalette", "🎨"), ("music.note", "🎵"), ("character.book.closed", "🔤"),
+    ]
+
+    public static func emoji(for symbol: String) -> String {
+        icons.first { $0.symbol == symbol }?.emoji ?? "📘"
+    }
     public static let colors = ["blue", "purple", "pink", "red", "orange", "yellow", "green", "teal", "gray"]
 
     public func daysToExam(from now: Date = Date()) -> Int? {

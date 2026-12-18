@@ -10,8 +10,8 @@ enum Route: Hashable {
     case course(String)
     case newCourse
     case editCourse(String)
-    case settings
     case connect
+    case history(StudyMaterial)
 }
 
 struct CourseCard: Identifiable {
@@ -23,8 +23,23 @@ struct CourseCard: Identifiable {
     var topicCount: Int
     var lastSummary: String?
     var lastActivity: Date?
+    /// What to review now: topics with open mistakes first, then topics due today.
+    var review: [ReviewItem] = []
+    /// Topics found in each note, by library-relative path.
+    var topicsPerFile: [String: Int] = [:]
     var id: String { course.slug }
     var fileCount: Int { sections.reduce(0) { $0 + $1.materials.count } }
+}
+
+struct LineChange: Hashable {
+    var added: Int
+    var removed: Int
+}
+
+struct ReviewItem: Identifiable, Hashable {
+    var id: String
+    var title: String
+    var isMistake: Bool
 }
 
 struct SectionCard: Identifiable {
@@ -85,9 +100,14 @@ final class AppModel: ObservableObject {
     @Published var setupError: String?
 
     var showPopover: () -> Void = {}
+    /// Opens the settings window; the argument picks a tab (0 General, 1 Learning, 2 Connections).
+    var openSettings: (Int?) -> Void = { _ in }
     var closePopover: () -> Void = {}
     var setPopoverPinned: (Bool) -> Void = { _ in }
 
+    private(set) lazy var history = History(library: library)
+    private var historyChain: Task<Void, Never>?
+    private var autosave: Task<Void, Never>?
     private var worker: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var doneFlash: Task<Void, Never>?
@@ -107,6 +127,8 @@ final class AppModel: ObservableObject {
         reload()
         if !courses.isEmpty && !onboarded { onboarded = true }
         restoreJobs()
+        if setupError == nil { startAutosave() }
+        if UserDefaults.standard.bool(forKey: "notificationsAsked") { requestNotificationPermission() }
         if isBundledApp && !UserDefaults.standard.bool(forKey: "loginItemConfigured") {
             UserDefaults.standard.set(true, forKey: "loginItemConfigured")
             try? SMAppService.mainApp.register()   // on by default; can be turned off in Settings
@@ -134,6 +156,16 @@ final class AppModel: ObservableObject {
             let progress = StudyProgress.compute(events)
             let topics = store.topics(course.slug, events: events)
             let sections = store.sections(course.slug).map { SectionCard(section: $0, materials: store.materials(course.slug, section: $0.slug)) }
+            let titles = Dictionary(topics.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
+            var review: [ReviewItem] = []
+            for m in progress.openMistakes where !review.contains(where: { $0.id == m.topic }) {
+                review.append(ReviewItem(id: m.topic, title: titles[m.topic] ?? Slug.humanize(m.topic), isMistake: true))
+            }
+            for t in progress.due() where !review.contains(where: { $0.id == t.id }) {
+                review.append(ReviewItem(id: t.id, title: titles[t.id] ?? Slug.humanize(t.id), isMistake: false))
+            }
+            var perFile: [String: Int] = [:]
+            for t in topics { if let f = t.file { perFile[f, default: 0] += 1 } }
             return CourseCard(
                 course: course, sections: sections,
                 fraction: progress.fraction(knownTopics: topics.map(\.id)),
@@ -141,7 +173,9 @@ final class AppModel: ObservableObject {
                 openMistakes: progress.openMistakes.count,
                 topicCount: topics.count,
                 lastSummary: progress.lastSummary,
-                lastActivity: events.last?.date
+                lastActivity: events.last?.date,
+                review: review,
+                topicsPerFile: perFile
             )
         }
         mcpStatus = MCPStatus.load(library)
@@ -176,9 +210,10 @@ final class AppModel: ObservableObject {
     // MARK: - Courses and sections
 
     @discardableResult
-    func createCourse(name: String, emoji: String, color: String, examDate: Date?) -> Course? {
+    func createCourse(name: String, icon: String, color: String, examDate: Date?) -> Course? {
         do {
-            let course = try store.createCourse(name: name, emoji: emoji, color: color, examDate: examDate)
+            let course = try store.createCourse(name: name, icon: icon, color: color, examDate: examDate)
+            snapshot("Added the course “\(course.name)”")
             reload()
             return course
         } catch {
@@ -188,13 +223,18 @@ final class AppModel: ObservableObject {
     }
 
     func updateCourse(_ course: Course) {
-        do { try store.updateCourse(course) } catch { show(error.localizedDescription) }
+        do {
+            try store.updateCourse(course)
+            snapshot("Edited “\(course.name)”")
+        } catch { show(error.localizedDescription) }
         reload()
     }
 
     func deleteCourse(_ slug: String) {
         do {
+            let name = store.course(slug)?.name ?? slug
             try store.deleteCourse(slug)
+            snapshot("Removed the course “\(name)”")
             show("Moved the course to the Trash.")
         } catch { show(error.localizedDescription) }
         goHome()
@@ -205,6 +245,7 @@ final class AppModel: ObservableObject {
     func createSection(_ course: String, name: String) -> CourseSection? {
         do {
             let s = try store.createSection(course, name: name)
+            snapshot("Added the section “\(s.name)”")
             reload()
             return s
         } catch {
@@ -215,15 +256,75 @@ final class AppModel: ObservableObject {
 
     func renameSection(_ section: CourseSection, to name: String) {
         try? store.renameSection(section, to: name)
+        snapshot("Renamed “\(section.name)” to “\(name)”")
         reload()
     }
 
     func deleteMaterial(_ m: StudyMaterial) {
         do {
-            try store.deleteMaterial(m)
-            show("Moved “\(m.title)” to the Trash.")
+            let moved = try store.deleteMaterial(m)
+            snapshot("Removed “\(m.title)”")
+            setUndo("Remove “\(m.title)”") { [weak self] in
+                guard let self else { return }
+                try self.store.undoDelete(moved, material: m)
+                self.snapshot("Put back “\(m.title)”")
+            }
+            show("Moved “\(m.title)” to the Trash. ⌘Z to undo.")
         } catch { show(error.localizedDescription) }
         reload()
+    }
+
+    /// A click on a "Ready to study" notification: "Study Now" starts a quiz on that section,
+    /// a click on the notification itself opens the course.
+    func handleNotification(action: String, course slug: String, section: String) {
+        guard let course = store.course(slug) else { return }
+        if action == "study" {
+            let s = store.sections(slug).first { $0.slug == section }
+            study(.quiz, course: course, section: s)
+        } else {
+            pendingDrop = nil
+            route = [.course(slug)]
+            showPopover()
+        }
+    }
+
+    // MARK: - Undo (⌘Z)
+
+    struct UndoStep {
+        var name: String
+        var run: @MainActor () throws -> Void
+    }
+    /// The last change Bindr made that can be taken back. ⌘Z in the popover runs it.
+    @Published private(set) var undoStep: UndoStep?
+
+    func setUndo(_ name: String, _ run: @escaping @MainActor () throws -> Void) {
+        undoStep = UndoStep(name: name, run: run)
+    }
+
+    func undo() {
+        guard let step = undoStep else { return }
+        undoStep = nil
+        do {
+            try step.run()
+            show("Undid: \(step.name).")
+        } catch {
+            show((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+        }
+        reload()
+    }
+
+    // MARK: - Quick Look
+
+    /// The file Space previews: the original slides or PDF when Bindr kept it, else the note.
+    func previewURL(_ m: StudyMaterial) -> URL? {
+        let course = m.path.split(separator: "/").first.map(String.init) ?? ""
+        if let source = m.source, let url = try? library.resolve("\(course)/\(source)"),
+           FileManager.default.fileExists(atPath: url.path) { return url }
+        return try? library.resolve(m.path)
+    }
+
+    func quickLook(_ m: StudyMaterial) {
+        if let url = previewURL(m) { QuickLook.shared.toggle(url) }
     }
 
     func openOriginal(_ m: StudyMaterial) {
@@ -343,7 +444,9 @@ final class AppModel: ObservableObject {
             jobs[i].progress = 1
             let courseName = store.course(job.course)?.name ?? job.course
             let name = job.source.deletingPathExtension().lastPathComponent
-            notify(title: "Ready to study", body: "“\(name)” was added to \(courseName).")
+            notify(title: "Ready to study", body: "“\(name)” was added to \(courseName).",
+                   course: job.course, section: job.section)
+            snapshot("Added “\(name)” to \(courseName)")
             flashDone()
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(4))
@@ -420,16 +523,138 @@ final class AppModel: ObservableObject {
 
     private func requestNotificationPermission() {
         guard isBundledApp else { return }
-        Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) }
+        let center = UNUserNotificationCenter.current()
+        UserDefaults.standard.set(true, forKey: "notificationsAsked")
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: "ready",
+                                   actions: [UNNotificationAction(identifier: "study", title: "Study Now", options: [.foreground])],
+                                   intentIdentifiers: [])
+        ])
+        NotificationHandler.shared.model = self
+        center.delegate = NotificationHandler.shared
+        Task { _ = try? await center.requestAuthorization(options: [.alert, .sound]) }
     }
 
-    private func notify(title: String, body: String) {
+    private func notify(title: String, body: String, course: String? = nil, section: String? = nil) {
         guard isBundledApp else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
+        if let course {
+            content.categoryIdentifier = "ready"
+            content.userInfo = ["course": course, "section": section ?? ""]
+        }
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
+    }
+
+    // MARK: - Version history
+
+    /// Saves a snapshot of the library in the background. Snapshots run one at a time, in order.
+    func snapshot(_ message: String = "Saved changes") {
+        guard setupError == nil else { return }
+        let history = self.history
+        let previous = historyChain
+        historyChain = Task.detached(priority: .utility) {
+            await previous?.value
+            _ = try? history.commit(message)
+        }
+    }
+
+    /// Catches changes made outside the app (by the AI tutor, or in Finder) every few minutes.
+    private func startAutosave() {
+        snapshot()
+        autosave = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(300))
+                self?.snapshot()
+            }
+        }
+    }
+
+    func versions(of m: StudyMaterial) async -> (versions: [FileVersion], current: String?, changes: [String: LineChange]) {
+        let history = self.history
+        let previous = historyChain
+        return await Task.detached(priority: .userInitiated) {
+            await previous?.value
+            _ = try? history.commit("Saved changes")
+            let versions = history.versions(of: m.path)
+            // Lines added and removed by each version, compared with the one before it.
+            var changes: [String: LineChange] = [:]
+            var older: [Substring] = []
+            for version in versions.reversed() {
+                let lines = (try? history.contents(of: version)).map { String(decoding: $0, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false) } ?? []
+                let diff = lines.difference(from: older)
+                changes[version.id] = LineChange(added: diff.insertions.count, removed: diff.removals.count)
+                older = lines
+            }
+            return (versions, history.currentBlob(of: m.path), changes)
+        }.value
+    }
+
+    /// Saves a version to a temporary file, for Quick Look.
+    func previewFile(_ version: FileVersion, of m: StudyMaterial) async -> URL? {
+        let history = self.history
+        let data = await Task.detached { try? history.contents(of: version) }.value
+        guard let data else { return nil }
+        let folder = FileManager.default.temporaryDirectory.appending(path: "Bindr Versions", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let stamp = version.date.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false)).replacingOccurrences(of: ":", with: ".")
+        let url = folder.appending(path: "\(m.title) (\(stamp)).md")
+        try? data.write(to: url, options: .atomic)
+        return url
+    }
+
+    func preview(_ version: FileVersion) async -> String {
+        let history = self.history
+        return await Task.detached(priority: .userInitiated) {
+            (try? history.contents(of: version)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        }.value
+    }
+
+    /// Puts back an earlier version of a note, then refreshes search and the course map.
+    func restore(_ m: StudyMaterial, to version: FileVersion) async -> Bool {
+        let history = self.history, library = self.library
+        let previous = historyChain
+        let before = (try? library.resolve(m.path)).flatMap { try? Data(contentsOf: $0) }
+        let task = Task.detached(priority: .userInitiated) { () -> Result<Void, Error> in
+            await previous?.value
+            do {
+                try history.restore(m.path, to: version)
+                let url = try library.resolve(m.path)
+                if let markdown = try? String(contentsOf: url, encoding: .utf8) {
+                    try? SearchIndex(library: library).index(path: m.path, markdown: markdown)
+                }
+                if let course = m.path.split(separator: "/").first {
+                    try? LibraryStore(library).regenerateIndex(String(course))
+                }
+                return .success(())
+            } catch {
+                return .failure(error)
+            }
+        }
+        historyChain = Task { _ = await task.value }
+        let result = await task.value
+        reload()
+        switch result {
+        case .success:
+            if let before {
+                setUndo("Restore “\(m.title)”") { [weak self] in
+                    guard let self else { return }
+                    let url = try self.library.resolve(m.path)
+                    try before.write(to: url, options: .atomic)
+                    if let markdown = String(data: before, encoding: .utf8) {
+                        try? SearchIndex(library: self.library).index(path: m.path, markdown: markdown)
+                    }
+                    self.snapshot("Undid restoring “\(m.title)”")
+                }
+            }
+            show("Restored “\(m.title)”. ⌘Z to undo.")
+            return true
+        case .failure(let error):
+            show((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            return false
+        }
     }
 
     // MARK: - Preferences
@@ -534,5 +759,25 @@ final class AppModel: ObservableObject {
         if let url = try? library.resolve(path) {
             openOriginal(store.material(at: url))
         }
+    }
+}
+
+/// Receives clicks on Bindr's notifications.
+final class NotificationHandler: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    static let shared = NotificationHandler()
+    @MainActor weak var model: AppModel?
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let info = response.notification.request.content.userInfo
+        let course = info["course"] as? String ?? ""
+        let section = info["section"] as? String ?? ""
+        let action = response.actionIdentifier
+        await MainActor.run {
+            model?.handleNotification(action: action, course: course, section: section)
+        }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
     }
 }

@@ -7,7 +7,7 @@ struct CourseEditor: View {
     let existing: Course?
 
     @State private var name = ""
-    @State private var emoji = "📘"
+    @State private var icon = "book.closed"
     @State private var color = "blue"
     @State private var hasExam = false
     @State private var examDate = Calendar.current.date(byAdding: .day, value: 30, to: Date()) ?? Date()
@@ -18,7 +18,7 @@ struct CourseEditor: View {
             ScreenHeader(title: existing == nil ? "New Course" : "Edit Course", back: model.pop)
             Divider()
             ScrollView {
-                CourseFields(name: $name, emoji: $emoji, color: $color, hasExam: $hasExam, examDate: $examDate)
+                CourseFields(name: $name, icon: $icon, color: $color, hasExam: $hasExam, examDate: $examDate)
                     .padding(14)
                 if existing != nil {
                     Button("Delete Course…", role: .destructive) { confirmDelete = true }
@@ -32,7 +32,7 @@ struct CourseEditor: View {
                 Button("Cancel", action: model.pop).keyboardShortcut(.cancelAction)
                 Button(existing == nil ? "Create" : "Save", action: save)
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+                    .actionButtonStyle(prominent: true)
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding(12)
@@ -49,7 +49,7 @@ struct CourseEditor: View {
     private func load() {
         guard let c = existing else { return }
         name = c.name
-        emoji = c.emoji
+        icon = c.icon ?? Course.icons.first { $0.emoji == c.emoji }?.symbol ?? "book.closed"
         color = c.color
         hasExam = c.examDate != nil
         if let d = c.examDate { examDate = d }
@@ -58,12 +58,13 @@ struct CourseEditor: View {
     private func save() {
         if var c = existing {
             c.name = name.trimmingCharacters(in: .whitespaces)
-            c.emoji = emoji
+            c.icon = icon
+            c.emoji = Course.emoji(for: icon)
             c.color = color
             c.examDate = hasExam ? examDate : nil
             model.updateCourse(c)
             model.pop()
-        } else if let c = model.createCourse(name: name, emoji: emoji, color: color, examDate: hasExam ? examDate : nil) {
+        } else if let c = model.createCourse(name: name, icon: icon, color: color, examDate: hasExam ? examDate : nil) {
             model.route = [.course(c.slug)]
         }
     }
@@ -72,51 +73,59 @@ struct CourseEditor: View {
 /// The fields shared by the editor and onboarding.
 struct CourseFields: View {
     @Binding var name: String
-    @Binding var emoji: String
+    @Binding var icon: String
     @Binding var color: String
     @Binding var hasExam: Bool
     @Binding var examDate: Date
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Name").font(.subheadline.weight(.semibold))
-                TextField("e.g. BIO 110 – Cell Biology", text: $name)
-                    .textFieldStyle(.roundedBorder)
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Icon").font(.subheadline.weight(.semibold))
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(36), spacing: 4), count: 8), spacing: 4) {
-                    ForEach(Emoji.suggestions, id: \.self) { e in
-                        Button { emoji = e } label: {
-                            Text(e).font(.title3)
-                                .frame(width: 34, height: 34)
-                                .background(emoji == e ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 8))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Icon \(e)")
-                    }
+            HStack(spacing: 12) {
+                CourseIcon(symbol: icon, color: color, size: 48)
+                    .animation(.snappy(duration: 0.15), value: icon)
+                    .animation(.snappy(duration: 0.15), value: color)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Name").font(.caption).foregroundStyle(.secondary)
+                    TextField("e.g. BIO 110 – Cell Biology", text: $name)
+                        .textFieldStyle(.roundedBorder)
                 }
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Color").font(.subheadline.weight(.semibold))
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 0) {
                     ForEach(Course.colors, id: \.self) { c in
                         Button { color = c } label: {
                             Circle().fill(Color.course(c))
                                 .frame(width: 20, height: 20)
-                                .overlay(Circle().strokeBorder(.white, lineWidth: color == c ? 2 : 0))
-                                .overlay(Circle().strokeBorder(Color.primary.opacity(color == c ? 0.5 : 0), lineWidth: 1).padding(-2))
+                                .padding(3)
+                                .overlay(Circle().strokeBorder(Color.course(c), lineWidth: color == c ? 2 : 0))
+                                .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(c)
+                        .help(c.capitalized)
+                        .accessibilityLabel(c.capitalized)
                         .accessibilityAddTraits(color == c ? .isSelected : [])
                     }
                 }
+                Divider()
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 8), spacing: 6) {
+                    ForEach(Course.icons, id: \.symbol) { item in
+                        Button { icon = item.symbol } label: {
+                            Image(systemName: item.symbol)
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(icon == item.symbol ? .white : .primary)
+                                .frame(width: 32, height: 32)
+                                .background(icon == item.symbol ? Color.course(color) : Color.primary.opacity(0.06),
+                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(item.symbol.replacingOccurrences(of: ".", with: " "))
+                        .accessibilityAddTraits(icon == item.symbol ? .isSelected : [])
+                    }
+                }
             }
+            .card()
             VStack(alignment: .leading, spacing: 6) {
                 Toggle("Exam date", isOn: $hasExam.animation())
-                    .font(.subheadline.weight(.semibold))
                 if hasExam {
                     DatePicker("Exam", selection: $examDate, in: Date()..., displayedComponents: .date)
                         .labelsHidden()
