@@ -6,6 +6,8 @@
 	<string>Bindr</string>
 	<key>CFBundleDisplayName</key>
 	<string>Bindr</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.ivan-lyf.Bindr</string>
 	<key>CFBundleExecutable</key>

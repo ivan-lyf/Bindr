@@ -142,6 +142,7 @@ final class AppModel: ObservableObject {
     private(set) lazy var history = History(library: library)
     private var historyChain: Task<Void, Never>?
     private var autosave: Task<Void, Never>?
+    private var watcher: LibraryWatcher?
     private var worker: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var doneFlash: Task<Void, Never>?
@@ -624,13 +625,27 @@ final class AppModel: ObservableObject {
     }
 
     /// Catches changes made outside the app (by the AI tutor, or in Finder) every few minutes.
+    /// Watches the library: reloads a second after something changes (the AI recording an
+    /// answer, a note edited in another app) and saves a version once changes have been quiet
+    /// for 30 seconds. Nothing runs while the library is idle.
     private func startAutosave() {
         snapshot()
+        let watcher = LibraryWatcher(root: library.root) { [weak self] change in
+            self?.libraryChanged(change)
+        }
+        watcher.start()
+        self.watcher = watcher
+    }
+
+    private func libraryChanged(_ change: LibraryWatcher.Change) {
+        if change.contains(.status) { mcpStatus = MCPStatus.load(library) }
+        guard change.contains(.files) else { return }
+        reload()
+        autosave?.cancel()
         autosave = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(300))
-                self?.snapshot()
-            }
+            try? await Task.sleep(for: .seconds(30))
+            guard !Task.isCancelled else { return }
+            self?.snapshot()
         }
     }
 
@@ -775,9 +790,27 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Quits and reopens the AI app so it picks up the new server.
+    /// Quits and reopens the AI app so it picks up the new server. If it's open, asks first:
+    /// quitting it interrupts whatever the student is doing there.
     func restart(_ app: AIApp) {
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleIdentifier)
+        if !running.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = "Restart \(app.title)?"
+            alert.informativeText = "\(app.title) will quit and open again so it can use Bindr. A reply it's still writing will stop. Your chats are kept."
+            alert.addButton(withTitle: "Restart \(app.title)")
+            alert.addButton(withTitle: "Not Now")
+            alert.icon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleIdentifier)
+                .map { NSWorkspace.shared.icon(forFile: $0.path) }
+            setPopoverPinned(true)
+            NSApp.activate()
+            let answer = alert.runModal()
+            setPopoverPinned(false)
+            guard answer == .alertFirstButtonReturn else {
+                show("Restart \(app.title) yourself when you're ready.")
+                return
+            }
+        }
         running.forEach { $0.terminate() }
         Task {
             try? await Task.sleep(for: .seconds(running.isEmpty ? 0 : 2))
